@@ -31,7 +31,17 @@ export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [activeId, setActiveId] = useState<string | null>(null);
   const [status, setStatus] = useState<'idle' | 'loading' | 'playing'>('idle');
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
   const requestSeqRef = useRef<number>(0);
+
+  const revokeActiveUrl = () => {
+    if (objectUrlRef.current) {
+      try {
+        URL.revokeObjectURL(objectUrlRef.current);
+      } catch {}
+      objectUrlRef.current = null;
+    }
+  };
 
   const stopListening = useCallback(() => {
     requestSeqRef.current += 1;
@@ -42,6 +52,7 @@ export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       } catch {}
       audioRef.current = null;
     }
+    revokeActiveUrl();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
@@ -67,8 +78,26 @@ export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
     try {
       window.speechSynthesis.cancel();
+      const targetTag = SPEECH_LANG_MAP[lang] || 'en-IN';
+      const voices = window.speechSynthesis.getVoices?.() || [];
+      const matchingVoice = voices.find((v) =>
+        v.lang.toLowerCase().startsWith(lang.toLowerCase())
+      );
+
+      // Avoid pretending to speak silence when browser has loaded voices and lacks this regional language
+      if (voices.length > 0 && !matchingVoice && lang !== 'en' && lang !== 'hi') {
+        if (requestSeqRef.current === seq) {
+          setActiveId(null);
+          setStatus('idle');
+        }
+        return;
+      }
+
       const utter = new SpeechSynthesisUtterance(text.slice(0, 900));
-      utter.lang = SPEECH_LANG_MAP[lang] || 'en-IN';
+      utter.lang = targetTag;
+      if (matchingVoice) {
+        utter.voice = matchingVoice;
+      }
       utter.rate = 0.98;
       utter.onend = () => {
         if (requestSeqRef.current === seq) {
@@ -115,17 +144,28 @@ export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: cleaned, lang }),
+          timeoutMs: 14000,
         });
 
         if (requestSeqRef.current !== seq) return;
 
         const mime = data.mimeType || 'audio/wav';
-        const audio = new Audio(`data:${mime};base64,${data.audioBase64}`);
+        const binary = atob(data.audioBase64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        revokeActiveUrl();
+        objectUrlRef.current = blobUrl;
+
+        const audio = new Audio(blobUrl);
         audioRef.current = audio;
 
         audio.onended = () => {
           if (requestSeqRef.current === seq) {
             audioRef.current = null;
+            revokeActiveUrl();
             setActiveId(null);
             setStatus('idle');
           }
@@ -133,6 +173,7 @@ export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         audio.onerror = () => {
           if (requestSeqRef.current === seq) {
             audioRef.current = null;
+            revokeActiveUrl();
             speakWithBrowserFallback(postId, cleaned, lang, seq);
           }
         };

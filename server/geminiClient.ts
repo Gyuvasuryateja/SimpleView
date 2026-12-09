@@ -122,3 +122,107 @@ export async function generateWithModelFallback(
   }
   throw new AiQuotaUnavailableError();
 }
+
+const TTS_MODEL_CANDIDATES = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const;
+
+let cachedTtsClient: GoogleGenAI | null = null;
+let cachedTtsApiKey = '';
+
+export function getSharedTtsClient(): GoogleGenAI {
+  const apiKey = getResolvedGeminiKey();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in Settings > Secrets.');
+  }
+  if (!cachedTtsClient || cachedTtsApiKey !== apiKey) {
+    cachedTtsApiKey = apiKey;
+    cachedTtsClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedTtsClient;
+}
+
+export async function generateTtsWithFallback(
+  spokenText: string,
+  langName: string,
+  timeoutMs = 10000
+): Promise<{ audioBase64: string; mimeType: string }> {
+  const ttsAi = getSharedTtsClient();
+  const now = Date.now();
+  let lastErr: unknown = null;
+
+  for (const model of TTS_MODEL_CANDIDATES) {
+    const blockedUntil = modelCooldownUntil.get(model) ?? 0;
+    if (blockedUntil > now) {
+      continue;
+    }
+
+    try {
+      const response = await withRequestTimeout(
+        ttsAi.models.generateContent({
+          model,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: spokenText,
+                  speechMetadata: {
+                    style: `Clear, calm, natural ${langName} news broadcaster reading today's news aloud in ${langName}`,
+                  },
+                },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: 'Kore' },
+              },
+            },
+          },
+        }),
+        timeoutMs,
+        model
+      );
+
+      const inline = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      const base64Audio = inline?.data;
+      if (!base64Audio) {
+        throw new Error('Empty audio payload from Gemini TTS.');
+      }
+      return {
+        audioBase64: base64Audio,
+        mimeType: inline?.mimeType || 'audio/wav',
+      };
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isQuotaOrRateError(msg)) {
+        const cooldownMs = isDailyQuotaError(msg) ? 30 * 60 * 1000 : 60 * 1000;
+        modelCooldownUntil.set(model, Date.now() + cooldownMs);
+        continue;
+      }
+      if (isTransientBusyError(msg)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  if (lastErr instanceof Error) {
+    if (isQuotaOrRateError(lastErr.message || '')) {
+      throw new AiQuotaUnavailableError();
+    }
+    throw lastErr;
+  }
+  throw new AiQuotaUnavailableError();
+}
+

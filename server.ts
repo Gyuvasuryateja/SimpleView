@@ -3,11 +3,11 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { ThinkingLevel, Type } from '@google/genai';
 import {
+  generateTtsWithFallback,
   generateWithModelFallback,
   getResolvedGeminiKey,
-  withRequestTimeout as withTimeout,
 } from './server/geminiClient.ts';
 import {
   ALLOWED_IMAGE_HOSTS,
@@ -16,34 +16,12 @@ import {
   normalizeLanguage,
   startDailyScheduler,
 } from './server/rssAggregator.ts';
+import type { IndianLanguageId } from './server/rssAggregator.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-
-let cachedTtsClient: GoogleGenAI | null = null;
-let cachedTtsKey = '';
-
-function getTtsGeminiClient(): GoogleGenAI {
-  const apiKey = getResolvedGeminiKey();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in Settings > Secrets.');
-  }
-  if (!cachedTtsClient || cachedTtsKey !== apiKey) {
-    cachedTtsKey = apiKey;
-    cachedTtsClient = new GoogleGenAI({
-      apiKey,
-      apiVersion: 'v1beta',
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-  }
-  return cachedTtsClient;
-}
 
 const ttsAudioCache = new Map<string, { audioBase64: string; mimeType: string }>();
 const newsImageCache = new Map<string, { buffer: Buffer; mimeType: string; expiresAt: number }>();
@@ -96,20 +74,81 @@ function getErrorStatusAndMessage(err: unknown): { status: number; message: stri
   return { status: 500, message: msg };
 }
 
-async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
-  let lastErr: unknown;
-  for (let i = 0; i < attempts; i++) {
-    try {
-      return await fn();
-    } catch (err) {
-      lastErr = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      const retryable = msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429');
-      if (!retryable || i === attempts - 1) throw err;
-      await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+function splitSpeechChunks(text: string, maxChunkChars = 185, maxChunks = 4): string[] {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+
+  const chunks: string[] = [];
+  let cursor = 0;
+
+  while (cursor < normalized.length && chunks.length < maxChunks) {
+    const remaining = normalized.slice(cursor);
+    if (remaining.length <= maxChunkChars) {
+      chunks.push(remaining.trim());
+      break;
     }
+
+    const window = remaining.slice(0, maxChunkChars);
+    let splitAt = Math.max(
+      window.lastIndexOf('. '),
+      window.lastIndexOf('। '),
+      window.lastIndexOf('? '),
+      window.lastIndexOf('! '),
+      window.lastIndexOf('; '),
+      window.lastIndexOf(', ')
+    );
+    if (splitAt < 40) {
+      splitAt = window.lastIndexOf(' ');
+    }
+    if (splitAt < 20) {
+      splitAt = maxChunkChars;
+    } else {
+      splitAt += 1;
+    }
+
+    const piece = remaining.slice(0, splitAt).trim();
+    if (piece) chunks.push(piece);
+    cursor += splitAt;
   }
-  throw lastErr;
+
+  return chunks;
+}
+
+async function synthesizeRegionalVoiceMp3(
+  text: string,
+  lang: IndianLanguageId
+): Promise<{ audioBase64: string; mimeType: string }> {
+  const chunks = splitSpeechChunks(text, 185, 4);
+  if (chunks.length === 0) {
+    throw new Error('No text available to read aloud.');
+  }
+
+  const buffers = await Promise.all(
+    chunks.map(async (chunk) => {
+      const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(lang)}&q=${encodeURIComponent(chunk)}`;
+      const resp = await fetch(ttsUrl, {
+        signal: AbortSignal.timeout(5000),
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+          Referer: 'https://translate.google.com/',
+        },
+      });
+      if (!resp.ok) {
+        throw new Error(`Regional voice service returned HTTP ${resp.status}`);
+      }
+      const arr = Buffer.from(await resp.arrayBuffer());
+      if (arr.byteLength < 100) {
+        throw new Error('Regional voice service returned empty audio.');
+      }
+      return arr;
+    })
+  );
+
+  return {
+    audioBase64: Buffer.concat(buffers).toString('base64'),
+    mimeType: 'audio/mpeg',
+  };
 }
 
 async function startServer() {
@@ -739,7 +778,7 @@ Provide a genuine, clear, everyday 2–4 sentence answer strictly grounded in th
         return;
       }
 
-      const spokenText = rawText.replace(/\s+/g, ' ').slice(0, 1100);
+      const spokenText = rawText.replace(/\s+/g, ' ').slice(0, 900);
       const cacheKey = `${lang}:${spokenText}`;
       const cached = ttsAudioCache.get(cacheKey);
       if (cached) {
@@ -747,45 +786,21 @@ Provide a genuine, clear, everyday 2–4 sentence answer strictly grounded in th
         return;
       }
 
-      const ttsAi = getTtsGeminiClient();
-      const response = await withTimeout(
-        withRetry(() =>
-          ttsAi.models.generateContent({
-            model: 'gemini-3.8-flash-lite-tts',
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: spokenText,
-                    speechMetadata: {
-                      style: `Clear, calm, natural ${langMeta.name} news broadcaster reading today's news aloud`,
-                    },
-                  },
-                ],
-              },
-            ],
-            config: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName: 'Kore' },
-                },
-              },
-            },
-          })
-        ),
-        15000
-      );
+      let payload: { audioBase64: string; mimeType: string } | null = null;
 
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-      if (!base64Audio) {
-        res.status(502).json({ error: 'Audio reader returned an empty recording. Please try again.' });
-        return;
+      if (getResolvedGeminiKey()) {
+        try {
+          payload = await generateTtsWithFallback(spokenText, langMeta.name, 9000);
+        } catch {
+          payload = null;
+        }
       }
 
-      const payload = { audioBase64: base64Audio, mimeType: 'audio/wav' };
-      if (ttsAudioCache.size >= 30) {
+      if (!payload) {
+        payload = await synthesizeRegionalVoiceMp3(spokenText, lang);
+      }
+
+      if (ttsAudioCache.size >= 60) {
         const oldestKey = ttsAudioCache.keys().next().value;
         if (oldestKey) ttsAudioCache.delete(oldestKey);
       }
