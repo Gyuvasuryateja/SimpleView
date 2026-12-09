@@ -74,6 +74,7 @@ export const ALLOWED_IMAGE_HOSTS = new Set<string>([
   'cdn.abplive.com',
   'www.iamgujarat.com',
   'static.langimg.com',
+  'media.assettype.com',
 ]);
 
 export const INDIAN_RSS_SOURCES: IndianRssSource[] = [
@@ -476,6 +477,36 @@ export const INDIAN_RSS_SOURCES: IndianRssSource[] = [
     categoryLabel: 'National & Policy',
     url: 'https://kannada.oneindia.com/rss/feeds/kannada-news-fb.xml',
   },
+  {
+    id: 'kn-asianet-kannada',
+    language: 'kn',
+    newspaper: 'Asianet Suvarna News',
+    desk: 'ಕರ್ನಾಟಕ · Center',
+    lean: 'center',
+    category: 'national',
+    categoryLabel: 'National & Policy',
+    url: 'https://kannada.asianetnews.com/rss',
+  },
+  {
+    id: 'kn-vijayavani',
+    language: 'kn',
+    newspaper: 'Vijayavani',
+    desk: 'ಕರ್ನಾಟಕ · Center',
+    lean: 'center',
+    category: 'national',
+    categoryLabel: 'National & Policy',
+    url: 'https://www.vijayavani.net/feed',
+  },
+  {
+    id: 'kn-vistara-news',
+    language: 'kn',
+    newspaper: 'Vistara News',
+    desk: 'ಸುದ್ದಿ · Center',
+    lean: 'center',
+    category: 'national',
+    categoryLabel: 'National & Policy',
+    url: 'https://vistaranews.com/feed',
+  },
 
   // ================= MALAYALAM =================
   {
@@ -615,3 +646,16 @@ export const INDIAN_RSS_SOURCES: IndianRssSource[] = [
     url: 'https://gujarati.abplive.com/news/india/feed',
   },
 ];
+
+export const INDIAN_EDGE_RSS_FALLBACKS: Record<IndianLanguageId, string> = {
+  en: 'https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en',
+  hi: 'https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi',
+  te: 'https://news.google.com/rss?hl=te&gl=IN&ceid=IN:te',
+  ta: 'https://news.google.com/rss?hl=ta&gl=IN&ceid=IN:ta',
+  kn: 'https://news.google.com/rss/search?q=site:vijayavani.net+OR+site:vistaranews.com+OR+site:tv9kannada.com+OR+site:prajavani.net&hl=en-IN&gl=IN&ceid=IN:en',
+  ml: 'https://news.google.com/rss?hl=ml&gl=IN&ceid=IN:ml',
+  mr: 'https://news.google.com/rss?hl=mr&gl=IN&ceid=IN:mr',
+  bn: 'https://news.google.com/rss?hl=bn&gl=IN&ceid=IN:bn',
+  gu: 'https://news.google.com/rss?hl=gu&gl=IN&ceid=IN:gu',
+};
+

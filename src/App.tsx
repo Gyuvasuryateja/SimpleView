@@ -227,7 +227,8 @@ export default function App() {
             aiSynthesized?: boolean;
           };
         }>(
-          `/api/live-edition?lang=${encodeURIComponent(targetLang)}${forceRefresh ? '&refresh=true' : ''}`
+          `/api/live-edition?lang=${encodeURIComponent(targetLang)}${forceRefresh ? '&refresh=true' : ''}`,
+          { timeoutMs: 18000 }
         );
 
         const fetchedDispatches: ArticleDispatch[] = Array.isArray(data.dispatches)

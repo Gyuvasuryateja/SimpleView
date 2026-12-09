@@ -6,6 +6,7 @@ import { ThinkingLevel, Type } from '@google/genai';
 import { generateWithModelFallback } from './geminiClient.ts';
 import {
   ALLOWED_IMAGE_HOSTS,
+  INDIAN_EDGE_RSS_FALLBACKS,
   INDIAN_LANGUAGES,
   INDIAN_RSS_SOURCES,
   VALID_LANGUAGE_IDS,
@@ -86,22 +87,6 @@ function parseGeminiJson<T>(raw: string): T {
   }
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, label = 'operation'): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
-    promise.then(
-      (val) => {
-        clearTimeout(timer);
-        resolve(val);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      }
-    );
-  });
-}
-
 interface CustomRssItem {
   title?: string;
   link?: string;
@@ -112,26 +97,45 @@ interface CustomRssItem {
   summary?: string;
   description?: string;
   contentEncoded?: string;
+  source?: string | { _?: string };
   enclosure?: { url?: string; type?: string };
   mediaContent?: Array<{ $?: { url?: string; medium?: string } }>;
   mediaThumbnail?: { $?: { url?: string } } | Array<{ $?: { url?: string } }>;
 }
 
+const RSS_FETCH_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+  Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+  'Accept-Language': 'en-IN,en;q=0.9',
+};
+
 const parser = new Parser<Record<string, unknown>, CustomRssItem>({
-  timeout: 1800,
-  headers: {
-    'User-Agent': 'Mozilla/5.0 (compatible; SimpleViewIndia/1.0)',
-    Accept: 'application/rss+xml, application/xml, text/xml',
-  },
   customFields: {
     item: [
       ['media:content', 'mediaContent', { keepArray: true }],
       ['media:thumbnail', 'mediaThumbnail'],
       ['enclosure', 'enclosure'],
       ['content:encoded', 'contentEncoded'],
+      ['source', 'source'],
     ],
   },
 });
+
+async function fetchParsedFeed(url: string, timeoutMs: number) {
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: RSS_FETCH_HEADERS,
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const xml = await res.text();
+  if (!xml || xml.length < 40) {
+    throw new Error('Empty RSS XML payload');
+  }
+  return parser.parseString(xml);
+}
 
 export function normalizeLanguage(raw: unknown): IndianLanguageId {
   const s = typeof raw === 'string' ? raw.trim().toLowerCase() : 'en';
@@ -324,6 +328,52 @@ function classifyFallbackCategory(
   return { category: defaultCat, categoryLabel: defaultLabel };
 }
 
+const LANGUAGE_SCRIPT_REGEX: Partial<Record<IndianLanguageId, RegExp>> = {
+  hi: /[\u0900-\u097F]/,
+  mr: /[\u0900-\u097F]/,
+  te: /[\u0C00-\u0C7F]/,
+  ta: /[\u0B80-\u0BFF]/,
+  kn: /[\u0C80-\u0CFF]/,
+  ml: /[\u0D00-\u0D7F]/,
+  bn: /[\u0980-\u09FF]/,
+  gu: /[\u0A80-\u0AFF]/,
+};
+
+function matchesEdgeLanguageScript(lang: IndianLanguageId, title: string): boolean {
+  const re = LANGUAGE_SCRIPT_REGEX[lang];
+  if (!re) return true;
+  return re.test(title);
+}
+
+function extractEdgePublisher(item: CustomRssItem, rawTitle: string): {
+  publisher: string;
+  cleanTitle: string;
+} {
+  let publisher = '';
+  if (typeof item.source === 'string') {
+    publisher = item.source.trim();
+  } else if (item.source && typeof item.source._ === 'string') {
+    publisher = item.source._.trim();
+  }
+
+  let cleanTitle = rawTitle;
+  const suffixIdx = rawTitle.lastIndexOf(' - ');
+  if (suffixIdx > 8) {
+    const tail = rawTitle.slice(suffixIdx + 3).trim();
+    if (!publisher && tail.length > 0 && tail.length <= 45) {
+      publisher = tail;
+    }
+    if (publisher && tail.toLowerCase() === publisher.toLowerCase()) {
+      cleanTitle = rawTitle.slice(0, suffixIdx).trim();
+    }
+  }
+
+  return {
+    publisher: publisher || 'Indian Press Wire',
+    cleanTitle,
+  };
+}
+
 export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promise<{
   records: IndianNewsRecord[];
   succeededFeeds: number;
@@ -332,12 +382,23 @@ export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promi
   newspaperCounts: Record<string, number>;
 }> {
   const langSources: IndianRssSource[] = INDIAN_RSS_SOURCES.filter((s) => s.language === lang);
+  const edgeUrl = INDIAN_EDGE_RSS_FALLBACKS[lang];
 
-  const settledResults: Array<IndianNewsRecord[]> = [];
+  const directBatches: Array<IndianNewsRecord[]> = [];
+  const edgeBatches: Array<IndianNewsRecord[]> = [];
+  let notifyFirstBatch: (() => void) | null = null;
 
-  const tasks = langSources.map(async (src) => {
+  const markBatchReady = () => {
+    if (notifyFirstBatch) {
+      const fn = notifyFirstBatch;
+      notifyFirstBatch = null;
+      fn();
+    }
+  };
+
+  const directTasks = langSources.map(async (src) => {
     try {
-      const feed = await withTimeout(parser.parseURL(src.url), 1900, src.id);
+      const feed = await fetchParsedFeed(src.url, 4500);
       const top = (feed.items || []).slice(0, 15);
       const mapped: IndianNewsRecord[] = [];
       for (const item of top) {
@@ -370,18 +431,83 @@ export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promi
         });
       }
       if (mapped.length > 0) {
-        settledResults.push(mapped);
+        directBatches.push(mapped);
+        markBatchReady();
       }
     } catch {
-      // Skip slow/failing individual feed within deadline
+      // Individual feed unreachable or slow; keep other feeds running
     }
   });
 
-  // Never keep a reader waiting past 2.1s: return all feeds already collected by that deadline
+  const edgeTask = (async () => {
+    if (!edgeUrl) return;
+    try {
+      const feed = await fetchParsedFeed(edgeUrl, 3800);
+      const top = (feed.items || []).slice(0, 28);
+      const mapped: IndianNewsRecord[] = [];
+      for (const item of top) {
+        const rawTitle = stripHtml(item.title || '');
+        const link = safeHttpUrl(item.link);
+        if (!rawTitle || !link || isDealSpam(rawTitle, link)) continue;
+        const { publisher, cleanTitle } = extractEdgePublisher(item, rawTitle);
+        if (!cleanTitle || cleanTitle.length < 6) continue;
+        if (!matchesEdgeLanguageScript(lang, cleanTitle)) continue;
+
+        const pubDate = item.pubDate || item.isoDate || '';
+        const { timeAgo, publishedAtMs } = formatTimeAgo(pubDate);
+        const classified = classifyFallbackCategory('national', 'National & Policy', cleanTitle, publisher);
+
+        mapped.push({
+          id: `rec-edge-${lang}-${hashId(link)}`,
+          language: lang,
+          newspaper: publisher,
+          desk: 'Indian Press · Live',
+          lean: 'center',
+          category: classified.category,
+          categoryLabel: classified.categoryLabel,
+          title: cleanTitle,
+          snippet: `${cleanTitle} — reported by ${publisher}.`,
+          link,
+          pubDate,
+          publishedAtMs,
+          timeAgo,
+        });
+      }
+      if (mapped.length > 0) {
+        edgeBatches.push(mapped);
+        markBatchReady();
+      }
+    } catch {
+      // Edge fallback optional when direct feeds respond
+    }
+  })();
+
+  const allDirectDone = Promise.allSettled(directTasks);
+  const allTasksDone = Promise.allSettled([...directTasks, edgeTask]);
+
+  // Fast path (up to 2.3s): return quickly once direct feeds finish or the 2.3s budget elapses with records
   await Promise.race([
-    Promise.allSettled(tasks),
-    new Promise<void>((resolve) => setTimeout(resolve, 2100)),
+    allDirectDone,
+    new Promise<void>((resolve) => setTimeout(resolve, 2300)),
   ]);
+
+  // Cold-host rescue path: if overseas latency delayed all feeds beyond 2.3s, wait up to 5.8s for first live batch
+  if (directBatches.length === 0 && edgeBatches.length === 0) {
+    await Promise.race([
+      allTasksDone,
+      new Promise<void>((resolve) => {
+        if (directBatches.length > 0 || edgeBatches.length > 0) {
+          resolve();
+          return;
+        }
+        notifyFirstBatch = resolve;
+        setTimeout(() => {
+          notifyFirstBatch = null;
+          resolve();
+        }, 3500);
+      }),
+    ]);
+  }
 
   const seenLinks = new Set<string>();
   const seenTitles = new Set<string>();
@@ -401,7 +527,9 @@ export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promi
     }
   };
 
-  for (const batch of settledResults) {
+  // Merge direct newspaper batches first (retaining photos & full summaries), then supplement with global-edge batches
+  const orderedBatches = [...directBatches, ...edgeBatches];
+  for (const batch of orderedBatches) {
     if (batch.length > 0) {
       succeededFeeds += 1;
       for (const rec of batch) {
@@ -425,7 +553,7 @@ export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promi
   return {
     records: capped,
     succeededFeeds,
-    totalFeeds: langSources.length,
+    totalFeeds: langSources.length + (edgeBatches.length > 0 ? 1 : 0),
     newspapers: Object.keys(newspaperCounts),
     newspaperCounts,
   };
@@ -632,8 +760,8 @@ function saveDiskCache(edition: LiveIndianEdition): void {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(getCacheFile(edition.language), JSON.stringify(edition), 'utf8');
-  } catch (err) {
-    console.warn('Could not persist Indian edition cache to disk:', err);
+  } catch {
+    // Ephemeral/read-only filesystem still retains editions in memoryEditions
   }
 }
 
@@ -1076,11 +1204,23 @@ export async function getLiveEdition(
   return job;
 }
 
+async function warmLanguagesSequentially(): Promise<void> {
+  for (const langOpt of INDIAN_LANGUAGES) {
+    if (!isCacheFresh(memoryEditions.get(langOpt.id) || null)) {
+      await getLiveEdition(false, langOpt.id).catch(() => {});
+      await new Promise<void>((resolve) => {
+        const pause = setTimeout(resolve, 400);
+        if (typeof pause.unref === 'function') pause.unref();
+      });
+    }
+  }
+}
+
 export function startDailyScheduler(): void {
   if (schedulerStarted) return;
   schedulerStarted = true;
 
-  // Load any fresh disk caches and warm English on startup
+  // Load any fresh disk caches on startup
   for (const langOpt of INDIAN_LANGUAGES) {
     const disk = loadDiskCache(langOpt.id);
     if (disk) {
@@ -1088,28 +1228,33 @@ export function startDailyScheduler(): void {
     }
   }
 
-  // Pre-warm all 9 Indian languages staggered in the background so every switch loads instantaneously (<50ms)
-  INDIAN_LANGUAGES.forEach((langOpt, idx) => {
-    if (!isCacheFresh(memoryEditions.get(langOpt.id) || null)) {
-      const warmTimer = setTimeout(() => {
-        getLiveEdition(true, langOpt.id).catch(() => {});
-      }, idx * 450);
-      if (typeof warmTimer.unref === 'function') {
-        warmTimer.unref();
-      }
-    }
-  });
+  // Gently pre-warm all 9 languages sequentially so low-CPU cloud containers never saturate sockets
+  const startWarm = setTimeout(() => {
+    warmLanguagesSequentially().catch(() => {});
+  }, 600);
+  if (typeof startWarm.unref === 'function') {
+    startWarm.unref();
+  }
 
   // Check every 15 minutes for fresh time-to-time Indian newspaper updates & IST daily rollover
   const checkTimer = setInterval(() => {
-    for (const [lang, edition] of memoryEditions.entries()) {
-      if (!isCacheFresh(edition)) {
-        console.log(`Running scheduled 15-min refresh for [${lang}] Indian newspapers...`);
-        getLiveEdition(true, lang).catch((err) => {
-          console.warn(`Scheduled refresh skipped for [${lang}]:`, err instanceof Error ? err.message : 'unavailable');
-        });
+    (async () => {
+      for (const [lang, edition] of memoryEditions.entries()) {
+        if (!isCacheFresh(edition)) {
+          console.log(`Running scheduled 15-min refresh for [${lang}] Indian newspapers...`);
+          await getLiveEdition(true, lang).catch((err) => {
+            console.warn(
+              `Scheduled refresh skipped for [${lang}]:`,
+              err instanceof Error ? err.message : 'unavailable'
+            );
+          });
+          await new Promise<void>((resolve) => {
+            const pause = setTimeout(resolve, 350);
+            if (typeof pause.unref === 'function') pause.unref();
+          });
+        }
       }
-    }
+    })();
   }, LIVE_WIRE_REFRESH_MS);
 
   if (typeof checkTimer.unref === 'function') {
