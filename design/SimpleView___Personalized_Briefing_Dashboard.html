@@ -1,0 +1,387 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SimpleView — Personalized Briefing Dashboard</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="72b1c2eda25cc294===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#011F48',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1C355E',
+        'light-on-primary-container': '#D7E2FF',
+        'light-secondary': '#A53937',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#FFDAD7',
+        'light-on-secondary-container': '#721317',
+        'light-tertiary': '#321B00',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFEEDF',
+        'light-on-tertiary-container': '#482900',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FCF9F4',
+        'light-on-background': '#1C1C19',
+        'light-surface': '#FCF9F4',
+        'light-surface-dim': '#DCDAD5',
+        'light-surface-bright': '#FCF9F4',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F6F3EE',
+        'light-surface-container': '#F0EDE9',
+        'light-surface-container-high': '#EBE8E3',
+        'light-surface-container-highest': '#E5E2DD',
+        'light-on-surface': '#1C1C19',
+        'light-on-surface-variant': '#44474E',
+        'light-outline': '#74777F',
+        'light-outline-variant': '#C4C6D0',
+        'light-inverse-surface': '#31302D',
+        'light-inverse-on-surface': '#F3F0EB',
+        'dark-primary': '#AFC7F8',
+        'dark-on-primary': '#163059',
+        'dark-primary-container': '#1C355E',
+        'dark-on-primary-container': '#D7E2FF',
+        'dark-secondary': '#FFB3AE',
+        'dark-on-secondary': '#65080F',
+        'dark-secondary-container': '#882424',
+        'dark-on-secondary-container': '#FFDAD7',
+        'dark-tertiary': '#F2BC82',
+        'dark-on-tertiary': '#482900',
+        'dark-tertiary-container': '#4F2E00',
+        'dark-on-tertiary-container': '#FFDDBA',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#131411',
+        'dark-on-background': '#E5E2DD',
+        'dark-surface': '#131411',
+        'dark-surface-dim': '#131411',
+        'dark-surface-bright': '#3A3936',
+        'dark-surface-container-lowest': '#0E0E0C',
+        'dark-surface-container-low': '#1C1C19',
+        'dark-surface-container': '#20201D',
+        'dark-surface-container-high': '#2A2A27',
+        'dark-surface-container-highest': '#353532',
+        'dark-on-surface': '#E5E2DD',
+        'dark-on-surface-variant': '#C4C6D0',
+        'dark-outline': '#8E9099',
+        'dark-outline-variant': '#44474E',
+        'dark-inverse-surface': '#E5E2DD',
+        'dark-inverse-on-surface': '#31302D',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '2px',
+        'DEFAULT': '2px',
+        'md': '4px',
+        'lg': '4px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Newsreader"', 'sans-serif'],
+        'headline': ['"Newsreader"', 'sans-serif'],
+        'title': ['"Newsreader"', 'sans-serif'],
+        'body': ['"EB Garamond"', 'sans-serif'],
+        'label': ['"Red Hat Mono"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['48px', { lineHeight: '54px', letterSpacing: '-0.5px', fontWeight: '400' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '400' }],
+        'headline-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.3px', fontWeight: '500' }],
+        'headline-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.2px', fontWeight: '500' }],
+        'headline-md': ['26px', { lineHeight: '32px', letterSpacing: '-0.15px', fontWeight: '500' }],
+        'headline-sm': ['20px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '500' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['19px', { lineHeight: '30px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['17px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.4px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.6px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400&amp;family=EB+Garamond:ital,wght@0,400..600;1,400&amp;family=Red+Hat+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface transition-colors duration-state-change ease-state-change">
+
+  <div class="min-h-screen max-w-[1360px] mx-auto flex flex-col lg:flex-row">
+
+    <!-- Mobile Top Header (Shell Parity) -->
+    <header class="lg:hidden flex items-center justify-between px-gutter-md py-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface sticky top-0 z-30">
+      <div class="flex items-center gap-gutter-sm">
+        <a href="../homepage-feed/HomepageFeed.html" aria-label="Back to Homepage" class="inline-flex items-center justify-center w-9 h-9 border border-light-outline-variant dark:border-dark-outline-variant rounded-sm text-light-on-surface dark:text-dark-on-surface">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_back</span>
+        </a>
+        <span class="font-display text-headline-sm text-light-primary dark:text-dark-primary tracking-tight" data-design-text-token="headline-sm">SimpleView</span>
+      </div>
+      <button id="theme-toggle-mobile" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle dark mode" class="inline-flex items-center justify-center w-9 h-9 bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant rounded-sm">
+        <span class="material-symbols-outlined text-title-md theme-icon" aria-hidden="true">dark_mode</span>
+      </button>
+    </header>
+
+    <!-- Persistent Left Editorial Navigation Rail (Shell Parity) -->
+    <aside class="hidden lg:flex lg:w-64 lg:shrink-0 flex-col justify-between border-r border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg bg-light-surface dark:bg-dark-surface min-h-screen">
+      <div class="flex flex-col gap-gutter-xl">
+        <div class="border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between">
+            <a href="../homepage-feed/HomepageFeed.html" class="font-headline text-headline-md text-light-primary dark:text-dark-primary tracking-tight" data-design-text-token="headline-md">SimpleView</a>
+            <button id="theme-toggle-desktop" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle dark mode" class="inline-flex items-center justify-center w-9 h-9 bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant rounded-sm transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+              <span class="material-symbols-outlined text-title-md theme-icon" aria-hidden="true">dark_mode</span>
+            </button>
+          </div>
+          <p class="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums" data-design-text-token="label-md">Dec 08, 2026 · Ed. 412</p>
+        </div>
+
+        <nav aria-label="News categories" class="flex flex-col gap-gutter-xs">
+          <p class="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant mb-gutter-xs" data-design-text-token="label-md">Sections</p>
+          <a href="../homepage-feed/HomepageFeed.html" class="px-gutter-sm py-gutter-xs rounded-sm font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low">All Editions</a>
+          <a href="../homepage-feed/HomepageFeed.html" class="px-gutter-sm py-gutter-xs rounded-sm font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low">Macroeconomy</a>
+          <a href="../homepage-feed/HomepageFeed.html" class="px-gutter-sm py-gutter-xs rounded-sm font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low">Climate Policy</a>
+          <a href="../homepage-feed/HomepageFeed.html" class="px-gutter-sm py-gutter-xs rounded-sm font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low">Tech &amp; AI</a>
+          <a href="../homepage-feed/HomepageFeed.html" class="px-gutter-sm py-gutter-xs rounded-sm font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low">Science</a>
+          <a href="../briefing-dashboard/BriefingDashboard.html" class="mt-gutter-sm flex items-center justify-between px-gutter-sm py-gutter-xs rounded-sm border border-light-primary dark:border-dark-primary bg-light-surface-container dark:bg-dark-surface-container font-label text-label-md uppercase text-light-primary dark:text-dark-primary">
+            <span>Briefing Dashboard</span>
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">dashboard</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="border-t border-light-outline-variant dark:border-dark-outline-variant pt-gutter-md flex flex-col gap-gutter-xs">
+        <span class="font-label text-label-md uppercase text-light-primary dark:text-dark-primary" data-design-text-token="label-md">Edition Profile</span>
+        <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty" data-design-text-token="body-sm">
+          Personalized consensus threshold: 75%+.
+        </p>
+      </div>
+    </aside>
+
+    <!-- Main Dashboard Workspace -->
+    <main class="flex-1 min-w-0 p-gutter-md lg:p-gutter-xl flex flex-col gap-gutter-xl">
+
+      <!-- Dashboard Masthead -->
+      <div class="flex flex-col md:flex-row md:items-end justify-between gap-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <span class="font-label text-label-md uppercase text-light-primary dark:text-dark-primary" data-design-text-token="label-md">Reader Intelligence · Morning Edition</span>
+          <h1 class="font-display text-display-lg-mobile lg:text-display-lg text-light-on-surface dark:text-dark-on-surface" data-design-text-token="display-lg">Personal Briefing Dashboard</h1>
+        </div>
+        <a href="../homepage-feed/HomepageFeed.html" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm bg-transparent text-light-primary dark:text-dark-primary border border-light-primary dark:border-dark-primary rounded-sm font-label uppercase tracking-wider transition-colors duration-state-change hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Open Full Edition</span>
+        </a>
+      </div>
+
+      <!-- Glanceable Top Metrics (4-column editorial ledger) -->
+      <section aria-label="Reading and Verification Metrics" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-gutter-md items-stretch">
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-sm h-full">
+          <span class="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-md">Avg. Consensus Score</span>
+          <p class="font-headline text-headline-lg text-light-primary dark:text-dark-primary tabular-nums" data-design-text-token="headline-lg">91%</p>
+          <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Across today&#39;s 4 followed topics</span>
+        </article>
+
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-sm h-full">
+          <span class="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-md">Outlets Cross-Checked</span>
+          <p class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface tabular-nums" data-design-text-token="headline-lg">48</p>
+          <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Wire, financial, and science journals</span>
+        </article>
+
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-sm h-full">
+          <span class="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-md">Saved Dispatches</span>
+          <p class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface tabular-nums" data-design-text-token="headline-lg">3</p>
+          <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Ready for offline reading</span>
+        </article>
+
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-sm h-full">
+          <span class="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-md">Bias-Free Streak</span>
+          <p class="font-headline text-headline-lg text-light-secondary dark:text-dark-secondary tabular-nums" data-design-text-token="headline-lg">12 Days</p>
+          <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Balanced Left / Center / Right mix</span>
+        </article>
+      </section>
+
+      <!-- Interactive Topic Watchlist & Digest Preferences -->
+      <section aria-label="Briefing Personalization" class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl border-t border-light-outline-variant dark:border-dark-outline-variant pt-gutter-lg">
+        <div class="lg:col-span-7 flex flex-col gap-gutter-md">
+          <h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="headline-md">Active Topic Watchlist</h2>
+          <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-md">
+            Toggle topics below to customize your synthesized Morning Briefing feed in real time.
+          </p>
+          <div class="flex flex-wrap gap-gutter-sm">
+            <button type="button" data-topic="macro" aria-pressed="true" class="topic-chip px-gutter-md py-gutter-xs rounded-full border border-light-primary dark:border-dark-primary bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md uppercase transition-colors duration-state-change">Macroeconomy</button>
+            <button type="button" data-topic="climate" aria-pressed="true" class="topic-chip px-gutter-md py-gutter-xs rounded-full border border-light-primary dark:border-dark-primary bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md uppercase transition-colors duration-state-change">Climate Policy</button>
+            <button type="button" data-topic="tech" aria-pressed="true" class="topic-chip px-gutter-md py-gutter-xs rounded-full border border-light-primary dark:border-dark-primary bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md uppercase transition-colors duration-state-change">Tech &amp; AI</button>
+            <button type="button" data-topic="science" aria-pressed="false" class="topic-chip px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant dark:border-dark-outline-variant bg-transparent text-light-on-surface dark:text-dark-on-surface font-label text-label-md uppercase transition-colors duration-state-change hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low">Science</button>
+          </div>
+        </div>
+
+        <div class="lg:col-span-5 bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col gap-gutter-md">
+          <span class="font-label text-label-md uppercase text-light-primary dark:text-dark-primary" data-design-text-token="label-md">Digest Delivery &amp; Depth</span>
+          <div class="flex flex-wrap gap-gutter-sm">
+            <button type="button" class="digest-mode-btn px-gutter-md py-gutter-xs rounded-sm border border-light-primary dark:border-dark-primary bg-light-surface-container dark:bg-dark-surface-container font-label text-label-md uppercase text-light-primary dark:text-dark-primary">07:00 Morning Brief</button>
+            <button type="button" class="digest-mode-btn px-gutter-md py-gutter-xs rounded-sm border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">18:00 Evening Wrap</button>
+          </div>
+          <p id="digest-status-note" class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">
+            Currently set to 07:00 Morning Brief with 3-point neutral takeaways.
+          </p>
+        </div>
+      </section>
+
+      <!-- Personalized Briefing Feed -->
+      <section aria-label="Your Morning Briefing" class="border-t border-light-outline-variant dark:border-dark-outline-variant pt-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex items-baseline justify-between">
+          <h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="headline-md">Your Personalized Briefing</h2>
+          <span id="briefing-count" class="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums" data-design-text-token="label-md">3 dispatches matched</span>
+        </div>
+
+        <div class="divide-y divide-light-outline-variant dark:divide-dark-outline-variant border-t border-b border-light-outline-variant dark:border-dark-outline-variant">
+          <a href="../article-detail/ArticleDetail.html" data-topic="macro" class="briefing-row py-gutter-md flex flex-col md:flex-row md:items-center justify-between gap-gutter-sm hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low px-gutter-sm transition-colors duration-state-change">
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-label text-label-md uppercase text-light-primary dark:text-dark-primary" data-design-text-token="label-md">Macroeconomy · 14 Sources · 88% Consensus</span>
+              <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">Global Central Banks Signal Synchronized Rate Pause</h3>
+            </div>
+            <span class="font-label text-label-md uppercase text-light-primary dark:text-dark-primary shrink-0" data-design-text-token="label-md">Read Synthesis →</span>
+          </a>
+
+          <a href="../article-detail/ArticleDetail.html" data-topic="climate" class="briefing-row py-gutter-md flex flex-col md:flex-row md:items-center justify-between gap-gutter-sm hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low px-gutter-sm transition-colors duration-state-change">
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-label text-label-md uppercase text-light-primary dark:text-dark-primary" data-design-text-token="label-md">Climate Policy · 11 Sources · 92% Consensus</span>
+              <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">North Sea Grid Treaty Establishes Shared Offshore Backbone</h3>
+            </div>
+            <span class="font-label text-label-md uppercase text-light-primary dark:text-dark-primary shrink-0" data-design-text-token="label-md">Read Synthesis →</span>
+          </a>
+
+          <a href="../article-detail/ArticleDetail.html" data-topic="tech" class="briefing-row py-gutter-md flex flex-col md:flex-row md:items-center justify-between gap-gutter-sm hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low px-gutter-sm transition-colors duration-state-change">
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-label text-label-md uppercase text-light-secondary dark:text-dark-secondary" data-design-text-token="label-md">Tech &amp; AI · 16 Sources · 44% Divergence</span>
+              <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">EU AI Transparency Audit Thresholds Spark Compliance Split</h3>
+            </div>
+            <span class="font-label text-label-md uppercase text-light-primary dark:text-dark-primary shrink-0" data-design-text-token="label-md">Compare Claims →</span>
+          </a>
+
+          <a href="../article-detail/ArticleDetail.html" data-topic="science" class="briefing-row hidden py-gutter-md flex flex-col md:flex-row md:items-center justify-between gap-gutter-sm hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low px-gutter-sm transition-colors duration-state-change">
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-label text-label-md uppercase text-light-primary dark:text-dark-primary" data-design-text-token="label-md">Science · 7 Sources · 96% Consensus</span>
+              <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">Tokamak Plasma Confinement Reaches 18-Minute Stability Mark</h3>
+            </div>
+            <span class="font-label text-label-md uppercase text-light-primary dark:text-dark-primary shrink-0" data-design-text-token="label-md">Read Synthesis →</span>
+          </a>
+        </div>
+      </section>
+
+      <!-- Minimal Editorial Footer (Shell Parity) -->
+      <footer class="mt-auto border-t border-light-outline-variant dark:border-dark-outline-variant pt-gutter-lg pb-gutter-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-sm">
+        <p class="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-md">SimpleView · Verified Multi-Source Synthesis</p>
+        <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">All claims cross-referenced against primary publisher dispatches.</p>
+      </footer>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var html = document.documentElement;
+      try {
+        if (localStorage.getItem('sv-theme') === 'dark') html.classList.add('dark');
+      } catch (e) {}
+
+      function toggleTheme() {
+        var isDark = html.classList.toggle('dark');
+        document.querySelectorAll('.theme-icon').forEach(function (ic) {
+          ic.textContent = isDark ? 'light_mode' : 'dark_mode';
+        });
+        try { localStorage.setItem('sv-theme', isDark ? 'dark' : 'light'); } catch (e) {}
+      }
+
+      var desktopBtn = document.getElementById('theme-toggle-desktop');
+      var mobileBtn = document.getElementById('theme-toggle-mobile');
+      if (desktopBtn) desktopBtn.addEventListener('click', toggleTheme);
+      if (mobileBtn) mobileBtn.addEventListener('click', toggleTheme);
+
+      var chips = Array.from(document.querySelectorAll('.topic-chip'));
+      var rows = Array.from(document.querySelectorAll('.briefing-row'));
+      var countEl = document.getElementById('briefing-count');
+
+      function updateBriefing() {
+        var activeTopics = chips.filter(function (c) { return c.getAttribute('aria-pressed') === 'true'; }).map(function (c) { return c.dataset.topic; });
+        var visible = 0;
+        rows.forEach(function (r) {
+          var show = activeTopics.indexOf(r.dataset.topic) !== -1;
+          r.classList.toggle('hidden', !show);
+          if (show) visible++;
+        });
+        if (countEl) countEl.textContent = visible + ' ' + (visible === 1 ? 'dispatch' : 'dispatches') + ' matched';
+      }
+
+      chips.forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          var active = chip.getAttribute('aria-pressed') === 'true';
+          chip.setAttribute('aria-pressed', active ? 'false' : 'true');
+          chip.classList.toggle('bg-light-primary', !active);
+          chip.classList.toggle('dark:bg-dark-primary', !active);
+          chip.classList.toggle('text-light-on-primary', !active);
+          chip.classList.toggle('dark:text-dark-on-primary', !active);
+          chip.classList.toggle('border-light-primary', !active);
+          chip.classList.toggle('dark:border-dark-primary', !active);
+          chip.classList.toggle('bg-transparent', active);
+          chip.classList.toggle('text-light-on-surface', active);
+          chip.classList.toggle('dark:text-dark-on-surface', active);
+          chip.classList.toggle('border-light-outline-variant', active);
+          chip.classList.toggle('dark:border-dark-outline-variant', active);
+          updateBriefing();
+        });
+      });
+
+      var digestNote = document.getElementById('digest-status-note');
+      document.querySelectorAll('.digest-mode-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelectorAll('.digest-mode-btn').forEach(function (b) {
+            b.classList.remove('border-light-primary', 'dark:border-dark-primary', 'bg-light-surface-container', 'dark:bg-dark-surface-container', 'text-light-primary', 'dark:text-dark-primary');
+            b.classList.add('border-light-outline-variant', 'dark:border-dark-outline-variant', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          });
+          btn.classList.add('border-light-primary', 'dark:border-dark-primary', 'bg-light-surface-container', 'dark:bg-dark-surface-container', 'text-light-primary', 'dark:text-dark-primary');
+          btn.classList.remove('border-light-outline-variant', 'dark:border-dark-outline-variant', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          if (digestNote) digestNote.textContent = 'Currently set to ' + btn.textContent + ' with 3-point neutral takeaways.';
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

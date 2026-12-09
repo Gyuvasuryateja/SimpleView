@@ -1,0 +1,208 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private reader profile storing watchlist preferences, briefing schedule, and verified digest email.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "digestEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "digestEmailVerified": {
+          "type": "boolean"
+        },
+        "watchlistTopics": {
+          "type": "array"
+        },
+        "deliveryWindow": {
+          "type": "string",
+          "enum": ["07:00 Morning Brief", "18:00 Evening Wrap"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "watchlistTopics",
+        "deliveryWindow",
+        "digestEmailVerified",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedDispatch": {
+      "title": "SavedDispatch",
+      "description": "A bookmarked news dispatch saved to a user's private reading archive.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dispatchId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "deck": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "category": {
+          "type": "string",
+          "enum": ["national", "economy", "climate", "tech"]
+        },
+        "categoryLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "consensusPercent": {
+          "type": "number"
+        },
+        "sourceCount": {
+          "type": "integer"
+        },
+        "sourceUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https?://.*"
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "dispatchId",
+        "title",
+        "deck",
+        "category",
+        "categoryLabel",
+        "consensusPercent",
+        "sourceCount",
+        "savedAt"
+      ]
+    },
+    "CustomSynthesis": {
+      "title": "CustomSynthesis",
+      "description": "A user-requested AI synthesis dispatch archived under their profile.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "deck": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "category": {
+          "type": "string",
+          "enum": ["national", "economy", "climate", "tech"]
+        },
+        "categoryLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "consensusPercent": {
+          "type": "number"
+        },
+        "sourceCount": {
+          "type": "integer"
+        },
+        "summaryQuick": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "summaryStandard": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "summaryDeep": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "topic",
+        "title",
+        "deck",
+        "category",
+        "categoryLabel",
+        "consensusPercent",
+        "sourceCount",
+        "summaryQuick",
+        "summaryStandard",
+        "summaryDeep",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private reader profile and digest preferences restricted strictly to the owning verified user."
+    },
+    "/users/{userId}/savedDispatches/{dispatchId}": {
+      "schema": {
+        "$ref": "#/entities/SavedDispatch"
+      },
+      "description": "Subcollection of bookmarked news dispatches owned by the user."
+    },
+    "/users/{userId}/customSyntheses/{synthesisId}": {
+      "schema": {
+        "$ref": "#/entities/CustomSynthesis"
+      },
+      "description": "Subcollection of custom topic syntheses created by the user."
+    }
+  }
+}
