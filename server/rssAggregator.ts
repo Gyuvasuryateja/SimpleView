@@ -8,10 +8,12 @@ import {
   ALLOWED_IMAGE_HOSTS,
   INDIAN_LANGUAGES,
   INDIAN_RSS_SOURCES,
+  VALID_LANGUAGE_IDS,
+} from './indianSources.ts';
+import type {
   IndianCategory,
   IndianLanguageId,
   IndianRssSource,
-  VALID_LANGUAGE_IDS,
 } from './indianSources.ts';
 
 export { ALLOWED_IMAGE_HOSTS, INDIAN_LANGUAGES, VALID_LANGUAGE_IDS };
