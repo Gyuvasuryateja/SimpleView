@@ -10,6 +10,7 @@ import {
   getResolvedGeminiKey,
 } from './server/geminiClient.ts';
 import {
+  ALLOWED_ARTICLE_HOSTS,
   ALLOWED_IMAGE_HOSTS,
   getLiveEdition,
   INDIAN_LANGUAGES,
@@ -25,6 +26,54 @@ const PORT = Number(process.env.PORT) || 3000;
 
 const ttsAudioCache = new Map<string, { audioBase64: string; mimeType: string }>();
 const newsImageCache = new Map<string, { buffer: Buffer; mimeType: string; expiresAt: number }>();
+const topicImageCache = new Map<string, { buffer: Buffer; mimeType: string; expiresAt: number }>();
+
+const IMAGE_FETCH_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+  Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+};
+
+function detectSafeImageMime(buf: Buffer, headerType: string): string | null {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (buf.length >= 6 && buf.subarray(0, 6).toString('ascii').startsWith('GIF8')) {
+    return 'image/gif';
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(4, 8).toString('ascii') === 'ftyp' &&
+    ['avif', 'avis', 'mif1', 'msf1'].includes(buf.subarray(8, 12).toString('ascii'))
+  ) {
+    return 'image/avif';
+  }
+  const lower = headerType.toLowerCase();
+  if (lower.startsWith('image/') && !lower.includes('svg')) {
+    return lower.split(';')[0].trim();
+  }
+  return null;
+}
 
 function parseGeminiJson<T>(raw: string): T {
   const cleaned = raw
@@ -220,53 +269,6 @@ async function startServer() {
       return;
     }
 
-const IMAGE_FETCH_HEADERS = {
-      'User-Agent':
-        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-      Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-    };
-
-    const detectSafeImageMime = (buf: Buffer, headerType: string): string | null => {
-      if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-        return 'image/jpeg';
-      }
-      if (
-        buf.length >= 8 &&
-        buf[0] === 0x89 &&
-        buf[1] === 0x50 &&
-        buf[2] === 0x4e &&
-        buf[3] === 0x47 &&
-        buf[4] === 0x0d &&
-        buf[5] === 0x0a &&
-        buf[6] === 0x1a &&
-        buf[7] === 0x0a
-      ) {
-        return 'image/png';
-      }
-      if (buf.length >= 6 && buf.subarray(0, 6).toString('ascii').startsWith('GIF8')) {
-        return 'image/gif';
-      }
-      if (
-        buf.length >= 12 &&
-        buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
-        buf.subarray(8, 12).toString('ascii') === 'WEBP'
-      ) {
-        return 'image/webp';
-      }
-      if (
-        buf.length >= 12 &&
-        buf.subarray(4, 8).toString('ascii') === 'ftyp' &&
-        ['avif', 'avis', 'mif1', 'msf1'].includes(buf.subarray(8, 12).toString('ascii'))
-      ) {
-        return 'image/avif';
-      }
-      const lower = headerType.toLowerCase();
-      if (lower.startsWith('image/') && !lower.includes('svg')) {
-        return lower.split(';')[0].trim();
-      }
-      return null;
-    };
-
     const cachedImg = newsImageCache.get(rawUrl);
     if (cachedImg && cachedImg.expiresAt > Date.now()) {
       res.setHeader('Content-Type', cachedImg.mimeType);
@@ -278,7 +280,7 @@ const IMAGE_FETCH_HEADERS = {
 
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2600);
+      const timer = setTimeout(() => controller.abort(), 5000);
       const upstream = await fetch(target.toString(), {
         signal: controller.signal,
         redirect: 'manual',
@@ -302,7 +304,7 @@ const IMAGE_FETCH_HEADERS = {
           return;
         }
         const controller2 = new AbortController();
-        const timer2 = setTimeout(() => controller2.abort(), 2600);
+        const timer2 = setTimeout(() => controller2.abort(), 4500);
         finalResponse = await fetch(redirectUrl.toString(), {
           signal: controller2.signal,
           redirect: 'error',
@@ -335,7 +337,7 @@ const IMAGE_FETCH_HEADERS = {
         return;
       }
 
-      if (newsImageCache.size >= 60) {
+      if (newsImageCache.size >= 120) {
         const oldest = newsImageCache.keys().next().value;
         if (oldest) newsImageCache.delete(oldest);
       }
@@ -352,6 +354,109 @@ const IMAGE_FETCH_HEADERS = {
     } catch {
       res.status(502).send('Failed to retrieve news photograph.');
     }
+  });
+
+  app.get('/api/topic-image', async (req, res) => {
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 180) : '';
+    const rawLink = typeof req.query.link === 'string' ? req.query.link.trim() : '';
+    const q = rawQ || 'India news headline';
+    const cacheKey = `${rawLink}|${q}`;
+
+    const cached = topicImageCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.setHeader('Content-Type', cached.mimeType);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(cached.buffer);
+      return;
+    }
+
+    const fetchVerifiedImage = async (imgUrl: string, timeoutMs = 4200): Promise<{ buffer: Buffer; mimeType: string } | null> => {
+      try {
+        const resp = await fetch(imgUrl, {
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: IMAGE_FETCH_HEADERS,
+        });
+        if (!resp.ok) return null;
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.byteLength < 1200 || buf.byteLength > 8 * 1024 * 1024) return null;
+        const mimeType = detectSafeImageMime(buf, resp.headers.get('content-type') || '');
+        if (!mimeType) return null;
+        return { buffer: buf, mimeType };
+      } catch {
+        return null;
+      }
+    };
+
+    let result: { buffer: Buffer; mimeType: string } | null = null;
+
+    // 1. If an allowlisted direct Indian publisher article URL is provided, try resolving its real og:image
+    if (rawLink) {
+      try {
+        const pageUrl = new URL(rawLink);
+        if (
+          (pageUrl.protocol === 'https:' || pageUrl.protocol === 'http:') &&
+          ALLOWED_ARTICLE_HOSTS.has(pageUrl.hostname.toLowerCase())
+        ) {
+          const pageResp = await fetch(pageUrl.toString(), {
+            signal: AbortSignal.timeout(2800),
+            headers: {
+              'User-Agent': IMAGE_FETCH_HEADERS['User-Agent'],
+              Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+            },
+          });
+          if (pageResp.ok) {
+            const html = (await pageResp.text()).slice(0, 260000);
+            const ogMatch =
+              html.match(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+              html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']/i)?.[1];
+            if (ogMatch) {
+              const resolvedOg = new URL(ogMatch.replace(/&amp;/g, '&'), pageUrl);
+              if (resolvedOg.protocol === 'http:') resolvedOg.protocol = 'https:';
+              if (resolvedOg.protocol === 'https:') {
+                result = await fetchVerifiedImage(resolvedOg.toString(), 3200);
+              }
+            }
+          }
+        }
+      } catch {
+        // Fall through to headline image lookup
+      }
+    }
+
+    // 2. Fetch relevant real news thumbnail matched strictly to the headline
+    if (!result) {
+      const cleanHeadline = q.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+      const shortQuery = cleanHeadline.split(' ').slice(0, 8).join(' ') || q;
+      const thumbCandidates = [
+        `https://tse2.mm.bing.net/th?q=${encodeURIComponent(shortQuery)}&w=800&h=450&c=7&rs=1&p=0`,
+        `https://tse1.mm.bing.net/th?q=${encodeURIComponent(`${cleanHeadline.split(' ').slice(0, 4).join(' ')} news`)}&w=800&h=450&c=7&rs=1&p=0`,
+      ];
+      for (const candidateUrl of thumbCandidates) {
+        result = await fetchVerifiedImage(candidateUrl, 4200);
+        if (result) break;
+      }
+    }
+
+    if (!result) {
+      res.status(502).send('Relevant article image temporarily unavailable.');
+      return;
+    }
+
+    if (topicImageCache.size >= 240) {
+      const oldest = topicImageCache.keys().next().value;
+      if (oldest) topicImageCache.delete(oldest);
+    }
+    topicImageCache.set(cacheKey, {
+      buffer: result.buffer,
+      mimeType: result.mimeType,
+      expiresAt: Date.now() + 60 * 60 * 1000,
+    });
+
+    res.setHeader('Content-Type', result.mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(result.buffer);
   });
 
   app.post('/api/synthesize', async (req, res) => {

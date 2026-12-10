@@ -658,6 +658,8 @@ export const HomepageFeed: React.FC<HomepageFeedProps> = ({
                 src={leadStory.image}
                 alt={leadStory.imageAlt || leadStory.title}
                 sourceName={leadStory.publishers[0] || leadStory.categoryLabel}
+                fallbackQuery={leadStory.title}
+                fallbackLink={leadStory.attributions?.[0]?.url}
                 heightClass="h-80"
               />
 
@@ -752,6 +754,8 @@ export const HomepageFeed: React.FC<HomepageFeedProps> = ({
                       src={trendingImage}
                       alt={trendingStories[0]?.title || 'Trending newspaper wire'}
                       sourceName={trendingStories[0]?.publishers[0] || activeLangOption.name}
+                      fallbackQuery={trendingStories[0]?.title}
+                      fallbackLink={trendingStories[0]?.attributions?.[0]?.url}
                       heightClass="h-36"
                     />
                   </div>
@@ -795,6 +799,8 @@ export const HomepageFeed: React.FC<HomepageFeedProps> = ({
                         src={divergingImage}
                         alt={extraPerspectives[0]?.title || 'Multi-angle newspaper reporting'}
                         sourceName={extraPerspectives[0]?.publishers[0] || activeLangOption.name}
+                        fallbackQuery={extraPerspectives[0]?.title}
+                        fallbackLink={extraPerspectives[0]?.attributions?.[0]?.url}
                         heightClass="h-36"
                       />
                     </div>
@@ -975,21 +981,21 @@ export const HomepageFeed: React.FC<HomepageFeedProps> = ({
                     </span>
                   </header>
 
-                  {story.image && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenArticle(story.id)}
-                      className="block w-full text-left mb-gutter-md cursor-pointer"
-                      aria-label={`Open ${story.title}`}
-                    >
-                      <NewsPhoto
-                        src={story.image}
-                        alt={story.imageAlt || story.title}
-                        sourceName={story.publishers[0] || story.categoryLabel}
-                        heightClass={imgHeight}
-                      />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => onOpenArticle(story.id)}
+                    className="block w-full text-left mb-gutter-md cursor-pointer"
+                    aria-label={`Open ${story.title}`}
+                  >
+                    <NewsPhoto
+                      src={story.image}
+                      alt={story.imageAlt || story.title}
+                      sourceName={story.publishers[0] || story.categoryLabel}
+                      fallbackQuery={story.title}
+                      fallbackLink={story.attributions?.[0]?.url}
+                      heightClass={imgHeight}
+                    />
+                  </button>
 
                   <button
                     type="button"
@@ -1131,6 +1137,8 @@ export const HomepageFeed: React.FC<HomepageFeedProps> = ({
                           src={rec.imageUrl}
                           alt={`${rec.newspaper}: ${rec.title}`}
                           sourceName={rec.newspaper}
+                          fallbackQuery={rec.title}
+                          fallbackLink={rec.link}
                           heightClass="h-44"
                         />
                       </button>

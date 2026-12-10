@@ -1,10 +1,23 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 
 interface NewsPhotoProps {
   src?: string;
   alt: string;
   sourceName?: string;
   heightClass?: string;
+  fallbackQuery?: string;
+  fallbackLink?: string;
+}
+
+function extractDirectNewsImageUrl(proxyUrl: string): string | null {
+  if (!proxyUrl.startsWith('/api/news-image?url=')) return null;
+  try {
+    const raw = decodeURIComponent(proxyUrl.slice('/api/news-image?url='.length));
+    const u = new URL(raw);
+    return u.protocol === 'https:' ? u.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 export const NewsPhoto: React.FC<NewsPhotoProps> = ({
@@ -12,22 +25,54 @@ export const NewsPhoto: React.FC<NewsPhotoProps> = ({
   alt,
   sourceName = 'Indian Press Wire',
   heightClass = 'h-72',
+  fallbackQuery,
+  fallbackLink,
 }) => {
-  const [hasError, setHasError] = useState(false);
+  const candidates = useMemo(() => {
+    const list: string[] = [];
+    if (src) {
+      list.push(src);
+      const direct = extractDirectNewsImageUrl(src);
+      if (direct) {
+        list.push(direct);
+      }
+    }
+    if (!src || !src.startsWith('/api/topic-image')) {
+      const q = (fallbackQuery || alt || sourceName || 'India news')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 140);
+      if (q) {
+        const linkParam =
+          fallbackLink && !fallbackLink.includes('news.google.com')
+            ? `&link=${encodeURIComponent(fallbackLink)}`
+            : '';
+        list.push(`/api/topic-image?q=${encodeURIComponent(q)}${linkParam}`);
+      }
+    }
+    return list;
+  }, [src, fallbackQuery, fallbackLink, alt, sourceName]);
+
+  const [stageIdx, setStageIdx] = useState(0);
 
   useEffect(() => {
-    setHasError(false);
-  }, [src]);
+    setStageIdx(0);
+  }, [src, fallbackQuery, fallbackLink]);
+
+  const activeSrc = stageIdx < candidates.length ? candidates[stageIdx] : null;
 
   return (
     <figure className="border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest">
-      {!src || hasError ? (
+      {!activeSrc ? (
         <div
           role="img"
           aria-label={alt}
           className={`w-full ${heightClass} flex flex-col items-center justify-center gap-gutter-xs bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 px-gutter-md text-center`}
         >
-          <span className="material-symbols-outlined text-headline-sm text-light-primary/60 dark:text-dark-primary/60" aria-hidden="true">
+          <span
+            className="material-symbols-outlined text-headline-sm text-light-primary/60 dark:text-dark-primary/60"
+            aria-hidden="true"
+          >
             newspaper
           </span>
           <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
@@ -36,14 +81,15 @@ export const NewsPhoto: React.FC<NewsPhotoProps> = ({
         </div>
       ) : (
         <img
-          src={src}
+          src={activeSrc}
           alt={alt}
           loading="lazy"
           referrerPolicy="no-referrer"
-          onError={() => setHasError(true)}
+          onError={() => setStageIdx((prev) => prev + 1)}
           className={`w-full ${heightClass} object-cover`}
         />
       )}
     </figure>
   );
 };
+

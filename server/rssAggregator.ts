@@ -5,6 +5,7 @@ import Parser from 'rss-parser';
 import { ThinkingLevel, Type } from '@google/genai';
 import { generateWithModelFallback } from './geminiClient.ts';
 import {
+  ALLOWED_ARTICLE_HOSTS,
   ALLOWED_IMAGE_HOSTS,
   INDIAN_EDGE_RSS_FALLBACKS,
   INDIAN_LANGUAGES,
@@ -17,7 +18,7 @@ import type {
   IndianRssSource,
 } from './indianSources.ts';
 
-export { ALLOWED_IMAGE_HOSTS, INDIAN_LANGUAGES, VALID_LANGUAGE_IDS };
+export { ALLOWED_ARTICLE_HOSTS, ALLOWED_IMAGE_HOSTS, INDIAN_LANGUAGES, VALID_LANGUAGE_IDS };
 export type { IndianCategory, IndianLanguageId };
 
 const __filename = fileURLToPath(import.meta.url);
@@ -229,6 +230,23 @@ export function toProxiedImageUrl(rawImageUrl: string | undefined): string | und
   return `/api/news-image?url=${encodeURIComponent(safe)}`;
 }
 
+export function toTopicImageUrl(title: string, link?: string): string {
+  const cleanQ = title.replace(/\s+/g, ' ').trim().slice(0, 140) || 'India news';
+  let linkParam = '';
+  if (link) {
+    try {
+      const u = new URL(link);
+      if (
+        (u.protocol === 'https:' || u.protocol === 'http:') &&
+        ALLOWED_ARTICLE_HOSTS.has(u.hostname.toLowerCase())
+      ) {
+        linkParam = `&link=${encodeURIComponent(u.toString())}`;
+      }
+    } catch {}
+  }
+  return `/api/topic-image?q=${encodeURIComponent(cleanQ)}${linkParam}`;
+}
+
 function extractImageFromItem(item: CustomRssItem): string | undefined {
   const candidates: string[] = [];
 
@@ -410,7 +428,7 @@ export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promi
         ).slice(0, 340);
         const pubDate = item.pubDate || item.isoDate || '';
         const { timeAgo, publishedAtMs } = formatTimeAgo(pubDate);
-        const imageUrl = extractImageFromItem(item);
+        const imageUrl = extractImageFromItem(item) || toTopicImageUrl(title, link);
         const classified = classifyFallbackCategory(src.category, src.categoryLabel, title, snippet);
 
         mapped.push({
@@ -468,6 +486,7 @@ export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promi
           title: cleanTitle,
           snippet: `${cleanTitle} — reported by ${publisher}.`,
           link,
+          imageUrl: toTopicImageUrl(cleanTitle),
           pubDate,
           publishedAtMs,
           timeAgo,
@@ -566,10 +585,17 @@ function pickBestImage(
 ): string | undefined {
   if (preferredIndices && samplePool) {
     for (const idx of preferredIndices) {
+      const url = samplePool[idx]?.imageUrl;
+      if (url && url.startsWith('/api/news-image')) return url;
+    }
+    for (const idx of preferredIndices) {
       if (samplePool[idx]?.imageUrl) return samplePool[idx].imageUrl;
     }
   }
-  return subset.find((r) => Boolean(r.imageUrl))?.imageUrl;
+  return (
+    subset.find((r) => Boolean(r.imageUrl) && r.imageUrl!.startsWith('/api/news-image'))?.imageUrl ||
+    subset.find((r) => Boolean(r.imageUrl))?.imageUrl
+  );
 }
 
 function buildDispatchesFromIndianRecords(

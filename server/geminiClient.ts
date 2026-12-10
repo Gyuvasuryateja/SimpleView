@@ -60,7 +60,27 @@ function isDailyQuotaError(msg: string): boolean {
 }
 
 function isTransientBusyError(msg: string): boolean {
-  return msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('high demand');
+  return (
+    msg.includes('503') ||
+    msg.includes('502') ||
+    msg.includes('504') ||
+    msg.includes('500') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('DEADLINE_EXCEEDED') ||
+    msg.includes('INTERNAL') ||
+    msg.includes('high demand') ||
+    msg.includes('timed out')
+  );
+}
+
+function isAuthOrKeyError(msg: string): boolean {
+  return (
+    msg.includes('401') ||
+    msg.includes('403') ||
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('GEMINI_API_KEY')
+  );
 }
 
 export class AiQuotaUnavailableError extends Error {
@@ -77,9 +97,10 @@ export async function generateWithModelFallback(
   const ai = getSharedGeminiClient();
   const now = Date.now();
   let lastErr: unknown = null;
+  const perAttemptTimeout = Math.min(timeoutMs, 6500);
 
   for (const model of TEXT_MODEL_CANDIDATES) {
-    const blockedUntil = modelCooldownUntil.get(model) ?? 0;
+    const blockedUntil = modelCooldownUntil.get(model ?? '') ?? 0;
     if (blockedUntil > now) {
       continue;
     }
@@ -88,27 +109,35 @@ export async function generateWithModelFallback(
       try {
         return await withRequestTimeout(
           ai.models.generateContent(buildParams(model)),
-          timeoutMs,
+          perAttemptTimeout,
           model
         );
       } catch (err) {
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
 
+        if (isAuthOrKeyError(msg)) {
+          throw err;
+        }
+
         if (isQuotaOrRateError(msg)) {
-          // Put daily-exhausted model on a 30-min cooldown, short rate limit on 60s cooldown,
-          // and immediately fall over to the next available model without noisy stack dumps.
           const cooldownMs = isDailyQuotaError(msg) ? 30 * 60 * 1000 : 60 * 1000;
           modelCooldownUntil.set(model, Date.now() + cooldownMs);
           break;
         }
 
-        if (isTransientBusyError(msg) && attempt === 0) {
-          await new Promise((r) => setTimeout(r, 600));
-          continue;
+        if (isTransientBusyError(msg)) {
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 350));
+            continue;
+          }
+          // After retry on busy/timed-out model, cool it down briefly and fail over to the next model
+          modelCooldownUntil.set(model, Date.now() + 30 * 1000);
+          break;
         }
 
-        throw err;
+        // Non-auth error (e.g., 404 or model-specific argument rejection): try next candidate model
+        break;
       }
     }
   }

@@ -176,6 +176,8 @@ export const ArticleDetail: React.FC<ArticleDetailProps> = ({
             src={article.image}
             alt={article.imageAlt || article.title}
             sourceName={article.publishers[0] || article.categoryLabel}
+            fallbackQuery={article.title}
+            fallbackLink={article.attributions?.[0]?.url}
             heightClass="h-72"
           />
         </div>
