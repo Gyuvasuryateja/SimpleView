@@ -1,5 +1,4 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { safeFetchJson } from './safeFetch';
 
 const SPEECH_LANG_MAP: Record<string, string> = {
   en: 'en-IN',
@@ -13,9 +12,37 @@ const SPEECH_LANG_MAP: Record<string, string> = {
   gu: 'gu-IN',
 };
 
+const DEFAULT_PLAYBACK_RATE = 1.25;
+
+export type VoicePresetId =
+  | 'ava'
+  | 'neerja'
+  | 'hollie'
+  | 'natasha'
+  | 'prabhat'
+  | 'christopher'
+  | 'oliver'
+  | 'guy';
+
+export const VOICE_PRESET_OPTIONS: { id: VoicePresetId; label: string }[] = [
+  { id: 'ava', label: 'Ava — US Warm Studio (Female)' },
+  { id: 'neerja', label: 'Neerja — Indian Expressive (Female)' },
+  { id: 'hollie', label: 'Hollie — British Desk (Female)' },
+  { id: 'natasha', label: 'Natasha — Australian Studio (Female)' },
+  { id: 'prabhat', label: 'Prabhat — Indian Desk (Male)' },
+  { id: 'christopher', label: 'Christopher — US Authority (Male)' },
+  { id: 'oliver', label: 'Oliver — British Studio (Male)' },
+  { id: 'guy', label: 'Guy — US Conversational (Male)' },
+];
+
+const VALID_VOICE_PRESETS = new Set<string>(VOICE_PRESET_OPTIONS.map((o) => o.id));
+
 interface ListenContextValue {
   activeId: string | null;
   status: 'idle' | 'loading' | 'playing';
+  voicePreset: VoicePresetId;
+  setVoicePreset: (preset: VoicePresetId) => void;
+  prefetchListen: (text: string, lang: string) => void;
   toggleListen: (postId: string, text: string, lang: string) => void;
   stopListening: () => void;
 }
@@ -23,6 +50,9 @@ interface ListenContextValue {
 const ListenContext = createContext<ListenContextValue>({
   activeId: null,
   status: 'idle',
+  voicePreset: 'ava',
+  setVoicePreset: () => {},
+  prefetchListen: () => {},
   toggleListen: () => {},
   stopListening: () => {},
 });
@@ -30,9 +60,18 @@ const ListenContext = createContext<ListenContextValue>({
 export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [status, setStatus] = useState<'idle' | 'loading' | 'playing'>('idle');
+  const [voicePreset, setVoicePresetState] = useState<VoicePresetId>(() => {
+    try {
+      const saved = localStorage.getItem('sv-voice-preset');
+      if (saved && VALID_VOICE_PRESETS.has(saved)) return saved as VoicePresetId;
+    } catch {}
+    return 'ava';
+  });
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const requestSeqRef = useRef<number>(0);
+  const clientBlobCacheRef = useRef<Map<string, Blob>>(new Map());
+  const clientInFlightRef = useRef<Map<string, Promise<Blob>>>(new Map());
 
   const revokeActiveUrl = () => {
     if (objectUrlRef.current) {
@@ -62,6 +101,17 @@ export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setStatus('idle');
   }, []);
 
+  const setVoicePreset = useCallback(
+    (preset: VoicePresetId) => {
+      setVoicePresetState(preset);
+      try {
+        localStorage.setItem('sv-voice-preset', preset);
+      } catch {}
+      stopListening();
+    },
+    [stopListening]
+  );
+
   useEffect(() => {
     return () => {
       stopListening();
@@ -84,7 +134,6 @@ export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         v.lang.toLowerCase().startsWith(lang.toLowerCase())
       );
 
-      // Avoid pretending to speak silence when browser has loaded voices and lacks this regional language
       if (voices.length > 0 && !matchingVoice && lang !== 'en' && lang !== 'hi') {
         if (requestSeqRef.current === seq) {
           setActiveId(null);
@@ -98,7 +147,7 @@ export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (matchingVoice) {
         utter.voice = matchingVoice;
       }
-      utter.rate = 1.14;
+      utter.rate = DEFAULT_PLAYBACK_RATE;
       utter.onend = () => {
         if (requestSeqRef.current === seq) {
           setActiveId(null);
@@ -124,6 +173,70 @@ export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, []);
 
+  const fetchAudioBlob = useCallback(
+    async (text: string, lang: string): Promise<Blob> => {
+      const cleaned = text.replace(/\s+/g, ' ').trim();
+      const cacheKey = `${lang}:${voicePreset}:1.25:${cleaned.slice(0, 480)}`;
+
+      const cachedBlob = clientBlobCacheRef.current.get(cacheKey);
+      if (cachedBlob) {
+        return cachedBlob;
+      }
+
+      const existingJob = clientInFlightRef.current.get(cacheKey);
+      if (existingJob) {
+        return existingJob;
+      }
+
+      const job = (async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 11000);
+        try {
+          const res = await fetch('/api/listen?format=binary', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: cleaned,
+              lang,
+              voicePreset,
+            }),
+            signal: controller.signal,
+          });
+          if (!res.ok) {
+            throw new Error(`Audio request failed (${res.status})`);
+          }
+          const blob = await res.blob();
+          if (blob.size < 200) {
+            throw new Error('Empty audio payload');
+          }
+          if (clientBlobCacheRef.current.size >= 40) {
+            const oldest = clientBlobCacheRef.current.keys().next().value;
+            if (oldest) clientBlobCacheRef.current.delete(oldest);
+          }
+          clientBlobCacheRef.current.set(cacheKey, blob);
+          return blob;
+        } finally {
+          clearTimeout(timer);
+        }
+      })().finally(() => {
+        clientInFlightRef.current.delete(cacheKey);
+      });
+
+      clientInFlightRef.current.set(cacheKey, job);
+      return job;
+    },
+    [voicePreset]
+  );
+
+  const prefetchListen = useCallback(
+    (text: string, lang: string) => {
+      const cleaned = text.replace(/\s+/g, ' ').trim();
+      if (cleaned.length < 3) return;
+      fetchAudioBlob(cleaned, lang).catch(() => {});
+    },
+    [fetchAudioBlob]
+  );
+
   const toggleListen = useCallback(
     async (postId: string, text: string, lang: string) => {
       const cleaned = text.replace(/\s+/g, ' ').trim();
@@ -136,26 +249,16 @@ export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       stopListening();
       const seq = ++requestSeqRef.current;
+      const cacheKey = `${lang}:${voicePreset}:1.25:${cleaned.slice(0, 480)}`;
+      const isAlreadyCached = clientBlobCacheRef.current.has(cacheKey);
       setActiveId(postId);
-      setStatus('loading');
+      setStatus(isAlreadyCached ? 'playing' : 'loading');
 
       try {
-        const data = await safeFetchJson<{ audioBase64: string; mimeType?: string }>('/api/listen', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: cleaned, lang }),
-          timeoutMs: 14000,
-        });
-
+        const blob = await fetchAudioBlob(cleaned, lang);
         if (requestSeqRef.current !== seq) return;
 
-        const mime = data.mimeType || 'audio/wav';
-        const binary = atob(data.audioBase64);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) {
-          bytes[i] = binary.charCodeAt(i);
-        }
-        const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        const blobUrl = URL.createObjectURL(blob);
         revokeActiveUrl();
         objectUrlRef.current = blobUrl;
 
@@ -188,11 +291,21 @@ export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
       }
     },
-    [activeId, status, stopListening, speakWithBrowserFallback]
+    [activeId, status, voicePreset, fetchAudioBlob, stopListening, speakWithBrowserFallback]
   );
 
   return (
-    <ListenContext.Provider value={{ activeId, status, toggleListen, stopListening }}>
+    <ListenContext.Provider
+      value={{
+        activeId,
+        status,
+        voicePreset,
+        setVoicePreset,
+        prefetchListen,
+        toggleListen,
+        stopListening,
+      }}
+    >
       {children}
     </ListenContext.Provider>
   );
@@ -215,7 +328,7 @@ export const ListenLoudButton: React.FC<ListenLoudButtonProps> = ({
   lang,
   compact = false,
 }) => {
-  const { activeId, status, toggleListen } = useListenLoud();
+  const { activeId, status, toggleListen, prefetchListen } = useListenLoud();
   const isThisActive = activeId === postId;
   const isLoading = isThisActive && status === 'loading';
   const isPlaying = isThisActive && status === 'playing';
@@ -223,6 +336,9 @@ export const ListenLoudButton: React.FC<ListenLoudButtonProps> = ({
   return (
     <button
       type="button"
+      onMouseEnter={() => prefetchListen(text, lang)}
+      onFocus={() => prefetchListen(text, lang)}
+      onPointerDown={() => prefetchListen(text, lang)}
       onClick={(e) => {
         e.stopPropagation();
         toggleListen(postId, text, lang);

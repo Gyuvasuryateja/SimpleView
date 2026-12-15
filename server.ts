@@ -25,7 +25,8 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 
-const ttsAudioCache = new Map<string, { audioBase64: string; mimeType: string }>();
+const ttsAudioCache = new Map<string, { buffer: Buffer; mimeType: string }>();
+const ttsInFlight = new Map<string, Promise<{ buffer: Buffer; mimeType: string }>>();
 const newsImageCache = new Map<string, { buffer: Buffer; mimeType: string; expiresAt: number }>();
 const topicImageCache = new Map<string, { buffer: Buffer; mimeType: string; expiresAt: number }>();
 
@@ -164,8 +165,18 @@ function splitSpeechChunks(text: string, maxChunkChars = 185, maxChunks = 4): st
   return chunks;
 }
 
-const INDIAN_NEURAL_VOICES: Record<IndianLanguageId, string> = {
-  en: 'en-US-AvaMultilingualNeural',
+type VoicePresetId =
+  | 'ava'
+  | 'neerja'
+  | 'hollie'
+  | 'natasha'
+  | 'prabhat'
+  | 'christopher'
+  | 'oliver'
+  | 'guy';
+
+const FEMALE_REGIONAL_VOICES: Record<IndianLanguageId, string> = {
+  en: 'en-IN-NeerjaExpressiveNeural',
   hi: 'hi-IN-SwaraNeural',
   te: 'te-IN-ShrutiNeural',
   ta: 'ta-IN-PallaviNeural',
@@ -176,16 +187,101 @@ const INDIAN_NEURAL_VOICES: Record<IndianLanguageId, string> = {
   gu: 'gu-IN-DhwaniNeural',
 };
 
+const MALE_REGIONAL_VOICES: Record<IndianLanguageId, string> = {
+  en: 'en-IN-PrabhatNeural',
+  hi: 'hi-IN-MadhurNeural',
+  te: 'te-IN-MohanNeural',
+  ta: 'ta-IN-ValluvarNeural',
+  kn: 'kn-IN-GaganNeural',
+  ml: 'ml-IN-MidhunNeural',
+  mr: 'mr-IN-ManoharNeural',
+  bn: 'bn-IN-BashkarNeural',
+  gu: 'gu-IN-NiranjanNeural',
+};
+
+const DEFAULT_SSML_RATE = '+25%';
+
+function normalizeVoicePreset(raw: unknown): VoicePresetId {
+  if (
+    raw === 'ava' ||
+    raw === 'neerja' ||
+    raw === 'hollie' ||
+    raw === 'natasha' ||
+    raw === 'prabhat' ||
+    raw === 'christopher' ||
+    raw === 'oliver' ||
+    raw === 'guy'
+  ) {
+    return raw;
+  }
+  return 'ava';
+}
+
+function resolveNeuralVoiceProfile(
+  lang: IndianLanguageId,
+  preset: VoicePresetId
+): { voiceName: string; pitch: string } {
+  if (lang === 'en') {
+    switch (preset) {
+      case 'neerja':
+        return { voiceName: 'en-IN-NeerjaExpressiveNeural', pitch: '+0Hz' };
+      case 'hollie':
+        return { voiceName: 'en-GB-HollieNeural', pitch: '+0Hz' };
+      case 'natasha':
+        return { voiceName: 'en-AU-NatashaNeural', pitch: '+0Hz' };
+      case 'prabhat':
+        return { voiceName: 'en-IN-PrabhatNeural', pitch: '+0Hz' };
+      case 'christopher':
+        return { voiceName: 'en-US-ChristopherNeural', pitch: '+0Hz' };
+      case 'oliver':
+        return { voiceName: 'en-GB-OliverNeural', pitch: '+0Hz' };
+      case 'guy':
+        return { voiceName: 'en-US-GuyNeural', pitch: '+0Hz' };
+      case 'ava':
+      default:
+        return { voiceName: 'en-US-AvaNeural', pitch: '+0Hz' };
+    }
+  }
+
+  const nativeFemale = FEMALE_REGIONAL_VOICES[lang] || FEMALE_REGIONAL_VOICES.en;
+  const nativeMale = MALE_REGIONAL_VOICES[lang] || MALE_REGIONAL_VOICES.en;
+
+  switch (preset) {
+    case 'ava':
+      return { voiceName: nativeFemale, pitch: '+12Hz' };
+    case 'hollie':
+      return { voiceName: 'en-US-EmmaMultilingualNeural', pitch: '+0Hz' };
+    case 'natasha':
+      return { voiceName: nativeFemale, pitch: '-8Hz' };
+    case 'neerja':
+      return { voiceName: nativeFemale, pitch: '+0Hz' };
+    case 'christopher':
+      return { voiceName: nativeMale, pitch: '-12Hz' };
+    case 'oliver':
+      return { voiceName: 'en-US-BrianMultilingualNeural', pitch: '+0Hz' };
+    case 'guy':
+      return { voiceName: nativeMale, pitch: '+10Hz' };
+    case 'prabhat':
+      return { voiceName: nativeMale, pitch: '+0Hz' };
+    default:
+      return { voiceName: nativeFemale, pitch: '+0Hz' };
+  }
+}
+
 function formatBroadcastSpeechText(raw: string): string {
-  return raw
+  const cleaned = raw
     .replace(/https?:\/\/\S+/gi, '')
     .replace(/[<>{}[\]|~`^*_]/g, ' ')
     .replace(/\.{2,}/g, '. ')
     .replace(/।{2,}/g, '। ')
     .replace(/\s+([,.;:?!।])/g, '$1')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 900);
+    .trim();
+
+  if (cleaned.length <= 480) return cleaned;
+  const slice = cleaned.slice(0, 480);
+  const stopIdx = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('। '), slice.lastIndexOf(' '));
+  return (stopIdx > 200 ? slice.slice(0, stopIdx + 1) : slice).trim();
 }
 
 function escapeSsmlText(text: string): string {
@@ -195,23 +291,78 @@ function escapeSsmlText(text: string): string {
     .replace(/>/g, '&gt;');
 }
 
-async function synthesizeIndianNeuralVoiceMp3(
-  text: string,
-  lang: IndianLanguageId,
-  timeoutMs = 8500
-): Promise<{ audioBase64: string; mimeType: string }> {
-  const voiceName = INDIAN_NEURAL_VOICES[lang] || INDIAN_NEURAL_VOICES.en;
-  const ssmlSafeText = escapeSsmlText(text);
-  const tts = new MsEdgeTTS({
-    connectionTimeoutMs: Math.min(timeoutMs, 6500),
-    synthesisTimeoutMs: timeoutMs,
-  });
+interface WarmTtsSlot {
+  tts: MsEdgeTTS;
+  ready: Promise<void>;
+  lastUsed: number;
+}
 
+const warmEdgeTtsPool = new Map<string, WarmTtsSlot>();
+
+function acquireWarmEdgeTtsSlot(voiceName: string): WarmTtsSlot {
+  const existing = warmEdgeTtsPool.get(voiceName);
+  if (existing) {
+    existing.lastUsed = Date.now();
+    warmEdgeTtsPool.delete(voiceName);
+    warmEdgeTtsPool.set(voiceName, existing);
+    return existing;
+  }
+
+  if (warmEdgeTtsPool.size >= 8) {
+    const oldestVoice = warmEdgeTtsPool.keys().next().value;
+    if (oldestVoice) {
+      const oldSlot = warmEdgeTtsPool.get(oldestVoice);
+      warmEdgeTtsPool.delete(oldestVoice);
+      try {
+        oldSlot?.tts.close();
+      } catch {}
+    }
+  }
+
+  const tts = new MsEdgeTTS({
+    connectionTimeoutMs: 5000,
+    synthesisTimeoutMs: 7000,
+  });
+  const ready = tts.setMetadata(voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+  const slot: WarmTtsSlot = { tts, ready, lastUsed: Date.now() };
+  warmEdgeTtsPool.set(voiceName, slot);
+  ready.catch(() => {
+    if (warmEdgeTtsPool.get(voiceName) === slot) {
+      warmEdgeTtsPool.delete(voiceName);
+      try {
+        tts.close();
+      } catch {}
+    }
+  });
+  return slot;
+}
+
+function dropWarmEdgeTtsSlot(voiceName: string, expectedSlot?: WarmTtsSlot): void {
+  const current = warmEdgeTtsPool.get(voiceName);
+  if (!current || (expectedSlot && current !== expectedSlot)) return;
+  warmEdgeTtsPool.delete(voiceName);
+  try {
+    current.tts.close();
+  } catch {}
+}
+
+async function runEdgeTtsOnce(
+  voiceName: string,
+  ssmlSafeText: string,
+  ssmlRate: string,
+  ssmlPitch: string,
+  timeoutMs: number
+): Promise<{ buffer: Buffer; mimeType: string }> {
+  const slot = acquireWarmEdgeTtsSlot(voiceName);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const synthesisPromise = (async () => {
-      await tts.setMetadata(voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
-      const { audioStream } = tts.toStream(ssmlSafeText, { rate: '+14%' });
+      await slot.ready;
+      await slot.tts.setMetadata(voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+      const { audioStream } = slot.tts.toStream(ssmlSafeText, {
+        rate: ssmlRate,
+        pitch: ssmlPitch,
+      });
       const chunks: Buffer[] = [];
       for await (const chunk of audioStream) {
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
@@ -221,27 +372,62 @@ async function synthesizeIndianNeuralVoiceMp3(
         throw new Error('Neural voice service returned empty audio.');
       }
       return {
-        audioBase64: audioBuffer.toString('base64'),
+        buffer: audioBuffer,
         mimeType: 'audio/mpeg',
       };
     })();
 
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        try {
-          tts.close();
-        } catch {}
+        dropWarmEdgeTtsSlot(voiceName, slot);
         reject(new Error('Indian neural voice synthesis timed out.'));
       }, timeoutMs);
     });
 
     return await Promise.race([synthesisPromise, timeoutPromise]);
+  } catch (err) {
+    dropWarmEdgeTtsSlot(voiceName, slot);
+    throw err;
   } finally {
     if (timer) clearTimeout(timer);
-    try {
-      tts.close();
-    } catch {}
   }
+}
+
+async function synthesizeIndianNeuralVoiceMp3(
+  text: string,
+  lang: IndianLanguageId,
+  voicePreset: VoicePresetId = 'ava',
+  timeoutMs = 7500
+): Promise<{ buffer: Buffer; mimeType: string }> {
+  const { voiceName, pitch } = resolveNeuralVoiceProfile(lang, voicePreset);
+  const ssmlSafeText = escapeSsmlText(text);
+
+  try {
+    return await runEdgeTtsOnce(voiceName, ssmlSafeText, DEFAULT_SSML_RATE, pitch, timeoutMs);
+  } catch {
+    return await runEdgeTtsOnce(voiceName, ssmlSafeText, DEFAULT_SSML_RATE, pitch, timeoutMs);
+  }
+}
+
+async function prewarmDefaultTts(): Promise<void> {
+  try {
+    await synthesizeIndianNeuralVoiceMp3('SimpleView ready.', 'en', 'ava', 5000);
+    const edition = await getLiveEdition(false, 'en');
+    const topDispatches = Array.isArray(edition?.dispatches) ? edition.dispatches.slice(0, 3) : [];
+    for (const d of topDispatches) {
+      const title = typeof d.title === 'string' ? d.title.trim() : '';
+      const deck = typeof d.deck === 'string' ? d.deck.trim() : '';
+      const spokenText = formatBroadcastSpeechText(`${title}. ${deck}`);
+      if (!spokenText || spokenText.length < 10) continue;
+      const { voiceName, pitch } = resolveNeuralVoiceProfile('en', 'ava');
+      const cacheKey = `${voiceName}:${DEFAULT_SSML_RATE}:${pitch}:${spokenText}`;
+      if (ttsAudioCache.has(cacheKey)) continue;
+      const result = await synthesizeIndianNeuralVoiceMp3(spokenText, 'en', 'ava', 6000);
+      if (ttsAudioCache.size < 160) {
+        ttsAudioCache.set(cacheKey, result);
+      }
+    }
+  } catch {}
 }
 
 async function synthesizeRegionalVoiceMp3(
@@ -957,6 +1143,8 @@ Provide a genuine, clear, everyday 2–4 sentence answer strictly grounded in th
     try {
       const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
       const lang = normalizeLanguage(req.body?.lang);
+      const voicePreset = normalizeVoicePreset(req.body?.voicePreset);
+      const wantsBinary = req.query.format === 'binary';
       const langMeta = INDIAN_LANGUAGES.find((l) => l.id === lang) || INDIAN_LANGUAGES[0];
 
       if (!rawText || rawText.length < 3) {
@@ -970,40 +1158,72 @@ Provide a genuine, clear, everyday 2–4 sentence answer strictly grounded in th
         return;
       }
 
-      const cacheKey = `v2-14:${lang}:${spokenText}`;
+      const { voiceName, pitch } = resolveNeuralVoiceProfile(lang, voicePreset);
+      const cacheKey = `${voiceName}:${DEFAULT_SSML_RATE}:${pitch}:${spokenText}`;
+
+      const respondAudio = (result: { buffer: Buffer; mimeType: string }) => {
+        res.setHeader('Cache-Control', 'private, max-age=1800');
+        if (wantsBinary) {
+          res.setHeader('Content-Type', result.mimeType);
+          res.send(result.buffer);
+          return;
+        }
+        res.json({
+          audioBase64: result.buffer.toString('base64'),
+          mimeType: result.mimeType,
+        });
+      };
+
       const cached = ttsAudioCache.get(cacheKey);
       if (cached) {
-        res.json(cached);
+        respondAudio(cached);
         return;
       }
 
-      let payload: { audioBase64: string; mimeType: string } | null = null;
+      let job = ttsInFlight.get(cacheKey);
+      if (!job) {
+        job = (async (): Promise<{ buffer: Buffer; mimeType: string }> => {
+          let result: { buffer: Buffer; mimeType: string } | null = null;
+          try {
+            result = await synthesizeIndianNeuralVoiceMp3(spokenText, lang, voicePreset, 7500);
+          } catch {
+            result = null;
+          }
 
-      try {
-        payload = await synthesizeIndianNeuralVoiceMp3(spokenText, lang, 8500);
-      } catch {
-        payload = null;
+          if (!result && getResolvedGeminiKey()) {
+            try {
+              const g = await generateTtsWithFallback(spokenText, langMeta.name, 9000);
+              result = {
+                buffer: Buffer.from(g.audioBase64, 'base64'),
+                mimeType: g.mimeType,
+              };
+            } catch {
+              result = null;
+            }
+          }
+
+          if (!result) {
+            const r = await synthesizeRegionalVoiceMp3(spokenText, lang);
+            result = {
+              buffer: Buffer.from(r.audioBase64, 'base64'),
+              mimeType: r.mimeType,
+            };
+          }
+
+          if (ttsAudioCache.size >= 160) {
+            const oldestKey = ttsAudioCache.keys().next().value;
+            if (oldestKey) ttsAudioCache.delete(oldestKey);
+          }
+          ttsAudioCache.set(cacheKey, result);
+          return result;
+        })().finally(() => {
+          ttsInFlight.delete(cacheKey);
+        });
+        ttsInFlight.set(cacheKey, job);
       }
 
-      if (!payload && getResolvedGeminiKey()) {
-        try {
-          payload = await generateTtsWithFallback(spokenText, langMeta.name, 9000);
-        } catch {
-          payload = null;
-        }
-      }
-
-      if (!payload) {
-        payload = await synthesizeRegionalVoiceMp3(spokenText, lang);
-      }
-
-      if (ttsAudioCache.size >= 60) {
-        const oldestKey = ttsAudioCache.keys().next().value;
-        if (oldestKey) ttsAudioCache.delete(oldestKey);
-      }
-      ttsAudioCache.set(cacheKey, payload);
-
-      res.json(payload);
+      const finalAudio = await job;
+      respondAudio(finalAudio);
     } catch (err) {
       const { status, message } = getErrorStatusAndMessage(err);
       res.status(status).json({ error: message });
@@ -1014,9 +1234,22 @@ Provide a genuine, clear, everyday 2–4 sentence answer strictly grounded in th
     try {
       const topics = Array.isArray(req.body?.topics) ? req.body.topics : [];
       const windowLabel = typeof req.body?.windowLabel === 'string' ? req.body.windowLabel : '07:00 Morning Brief';
-      const dispatches = Array.isArray(req.body?.dispatches) ? req.body.dispatches : [];
+      const rawDispatches = Array.isArray(req.body?.dispatches) ? req.body.dispatches : [];
       const lang = normalizeLanguage(req.body?.lang);
       const langMeta = INDIAN_LANGUAGES.find((l) => l.id === lang) || INDIAN_LANGUAGES[0];
+
+      // Strictly deduplicate dispatches sent to executive briefing
+      const seenBriefTitles = new Set<string>();
+      const dispatches = rawDispatches.filter(
+        (d: { title?: string }) => {
+          const title = typeof d?.title === 'string' ? d.title.trim() : '';
+          if (!title) return false;
+          const key = title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '').slice(0, 64);
+          if (!key || seenBriefTitles.has(key)) return false;
+          seenBriefTitles.add(key);
+          return true;
+        }
+      );
 
       if (dispatches.length === 0) {
         res.status(400).json({ error: 'Select at least one active topic in your watchlist first.' });
@@ -1024,8 +1257,8 @@ Provide a genuine, clear, everyday 2–4 sentence answer strictly grounded in th
       }
 
       const digestInput = dispatches
-        .map((d: { categoryLabel?: string; title?: string; deck?: string; consensusPercent?: number }) =>
-          `- [${d.categoryLabel}] ${d.title} (${d.consensusPercent}% consensus): ${d.deck}`
+        .map((d: { categoryLabel?: string; title?: string; deck?: string; publisher?: string }) =>
+          `- [${d.categoryLabel || 'News'}${d.publisher ? ` · ${d.publisher}` : ''}] ${d.title}: ${d.deck || ''}`
         )
         .join('\n');
 
@@ -1033,6 +1266,16 @@ Provide a genuine, clear, everyday 2–4 sentence answer strictly grounded in th
         lang === 'en'
           ? 'Write in plain, genuine English.'
           : `Write naturally in ${langMeta.name} (${langMeta.nativeName}).`;
+
+      const fallbackBullets = dispatches
+        .slice(0, 3)
+        .map((d: { categoryLabel?: string; publisher?: string; title?: string }) =>
+          `${d.categoryLabel ? `[${d.categoryLabel}] ` : ''}${d.title || ''}${d.publisher ? ` — ${d.publisher}` : ''}`.trim()
+        )
+        .filter(Boolean);
+      const fallbackLede = `${windowLabel} compiled across ${dispatches.length} verified Indian press ${
+        dispatches.length === 1 ? 'story' : 'stories'
+      }.`;
 
       try {
         const response = await generateWithModelFallback(
@@ -1042,14 +1285,17 @@ Provide a genuine, clear, everyday 2–4 sentence answer strictly grounded in th
 ${digestInput}
 
 ${langRule}
-Return a JSON object with a 1-sentence editorial lede and 3 clear, genuine takeaways for everyday readers.`,
+Return JSON with:
+- "lede": 1 clean, complete editorial sentence without any trailing symbols or pipes
+- "bullets": an array of 3 distinct, non-repetitive 1-sentence bullet takeaways strictly summarizing facts from the stories above`,
             config: {
               thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
               systemInstruction:
-                'You are SimpleView India’s briefing editor. Write clear, genuine, unbiased takeaways strictly from the listed dispatches.',
+                'You are SimpleView India’s briefing editor. Always return both "lede" and 3 non-duplicate items in "bullets" strictly grounded in the listed dispatches.',
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
+                required: ['lede', 'bullets'],
                 properties: {
                   lede: { type: Type.STRING },
                   bullets: {
@@ -1064,9 +1310,24 @@ Return a JSON object with a 1-sentence editorial lede and 3 clear, genuine takea
         );
 
         const parsed = parseGeminiJson<{ lede?: string; bullets?: string[] }>(response.text ?? '{}');
+        const cleanedLede =
+          typeof parsed.lede === 'string'
+            ? parsed.lede.replace(/\s*[|•—-]+\s*$/g, '').replace(/\s+/g, ' ').trim()
+            : '';
+        const seenBulletKeys = new Set<string>();
+        const uniqueBullets: string[] = [];
+        for (const rawB of Array.isArray(parsed.bullets) ? parsed.bullets : []) {
+          const text = String(rawB || '').replace(/\s+/g, ' ').trim();
+          const key = text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '').slice(0, 64);
+          if (text && key && !seenBulletKeys.has(key)) {
+            seenBulletKeys.add(key);
+            uniqueBullets.push(text);
+          }
+          if (uniqueBullets.length >= 3) break;
+        }
         res.json({
-          lede: parsed.lede || '',
-          bullets: Array.isArray(parsed.bullets) ? parsed.bullets.slice(0, 3) : [],
+          lede: cleanedLede || fallbackLede,
+          bullets: uniqueBullets.length > 0 ? uniqueBullets : fallbackBullets,
         });
       } catch (aiErr) {
         const { status, message } = getErrorStatusAndMessage(aiErr);
@@ -1075,13 +1336,8 @@ Return a JSON object with a 1-sentence editorial lede and 3 clear, genuine takea
           return;
         }
         res.json({
-          lede: `${windowLabel} compiled across ${dispatches.length} verified Indian press dispatches.`,
-          bullets: dispatches
-            .slice(0, 3)
-            .map((d: { categoryLabel?: string; title?: string }) =>
-              `${d.categoryLabel ? `[${d.categoryLabel}] ` : ''}${d.title || ''}`.trim()
-            )
-            .filter(Boolean),
+          lede: fallbackLede,
+          bullets: fallbackBullets,
         });
       }
     } catch (err) {
@@ -1114,6 +1370,7 @@ Return a JSON object with a 1-sentence editorial lede and 3 clear, genuine takea
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`SimpleView server running at http://localhost:${PORT}`);
     startDailyScheduler();
+    prewarmDefaultTts().catch(() => {});
   });
 }
 

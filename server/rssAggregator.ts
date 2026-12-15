@@ -312,35 +312,75 @@ function hashId(input: string): string {
   return Math.abs(hash).toString(36);
 }
 
+const ECONOMY_SIGNAL_RE =
+  /\b(rbi|rupee|sensex|nifty|stock|stocks|market|markets|bank|banks|banking|gdp|inflation|tax|taxes|gst|budget|trade|tariff|tariffs|deal|export|exports|import|imports|gold|silver|share|shares|business|economy|economic|price|prices|farmer|farmers|oil|crude|lpg)\b/;
+const TECH_SIGNAL_RE =
+  /\b(ai|artificial intelligence|tech|technology|isro|space|satellite|5g|telecom|cyber|digital|upi|software|apple|google|iphone|microsoft|meta|semiconductor|chip|chips|science|research|quantum|robot|startup|smartphone)\b/;
+const CLIMATE_SIGNAL_RE =
+  /\b(climate|weather|rain|rainfall|cyclone|monsoon|aqi|air quality|pollution|solar|wind|renewable|flood|floods|heatwave|environment|forest|tiger|wildlife|glacier|carbon|emission|emissions|clean energy|drought|water crisis|river)\b/;
+const NATIONAL_STRONG_RE =
+  /\b(shot|shots|fired|firing|murder|arrested|police|court|supreme court|high court|cbi|ed|nia|parliament|lok sabha|rajya sabha|election|bjp|congress|aap|tmc|dmk|pm modi|prime minister|governor|assembly|probe|summoned|actor|film|cinema|bollywood|cricket|ipl)\b/;
+
 function classifyFallbackCategory(
   defaultCat: IndianCategory,
   defaultLabel: string,
   title: string,
-  snippet: string
+  snippet: string,
+  lang: IndianLanguageId = 'en'
 ): { category: IndianCategory; categoryLabel: string } {
+  const text = `${title} ${snippet}`.toLowerCase();
+  const hasLatinWords = lang === 'en' || /[a-z]{3,}/.test(text);
+
+  if (hasLatinWords) {
+    if (defaultCat === 'climate') {
+      if (CLIMATE_SIGNAL_RE.test(text)) {
+        return { category: 'climate', categoryLabel: 'Environment & Energy' };
+      }
+      if (ECONOMY_SIGNAL_RE.test(text)) {
+        return { category: 'economy', categoryLabel: 'Economy & Markets' };
+      }
+      if (TECH_SIGNAL_RE.test(text)) {
+        return { category: 'tech', categoryLabel: 'Tech & Science' };
+      }
+      return { category: 'national', categoryLabel: 'National & Policy' };
+    }
+
+    if (defaultCat === 'tech') {
+      if (TECH_SIGNAL_RE.test(text)) {
+        return { category: 'tech', categoryLabel: 'Tech & Science' };
+      }
+      if (ECONOMY_SIGNAL_RE.test(text)) {
+        return { category: 'economy', categoryLabel: 'Economy & Markets' };
+      }
+      if (CLIMATE_SIGNAL_RE.test(text)) {
+        return { category: 'climate', categoryLabel: 'Environment & Energy' };
+      }
+      if (NATIONAL_STRONG_RE.test(text)) {
+        return { category: 'national', categoryLabel: 'National & Policy' };
+      }
+    }
+
+    if (defaultCat === 'economy') {
+      if (ECONOMY_SIGNAL_RE.test(text)) {
+        return { category: 'economy', categoryLabel: 'Economy & Markets' };
+      }
+      if (NATIONAL_STRONG_RE.test(text)) {
+        return { category: 'national', categoryLabel: 'National & Policy' };
+      }
+    }
+  }
+
   if (defaultCat !== 'national') {
     return { category: defaultCat, categoryLabel: defaultLabel };
   }
-  const text = `${title} ${snippet}`.toLowerCase();
-  if (
-    /\b(rbi|rupee|sensex|nifty|stock|market|bank|gdp|inflation|tax|gst|budget|trade|tariff|gold|silver|share|business|economy|price)\b/.test(
-      text
-    )
-  ) {
+
+  if (ECONOMY_SIGNAL_RE.test(text)) {
     return { category: 'economy', categoryLabel: 'Economy & Markets' };
   }
-  if (
-    /\b(ai|tech|isro|space|satellite|5g|telecom|cyber|digital|upi|software|apple|google|iphone|science|research|quantum)\b/.test(
-      text
-    )
-  ) {
+  if (TECH_SIGNAL_RE.test(text)) {
     return { category: 'tech', categoryLabel: 'Tech & Science' };
   }
-  if (
-    /\b(climate|weather|rain|cyclone|monsoon|aqi|pollution|solar|wind|renewable|flood|heatwave|environment|forest|tiger|water)\b/.test(
-      text
-    )
-  ) {
+  if (CLIMATE_SIGNAL_RE.test(text)) {
     return { category: 'climate', categoryLabel: 'Environment & Energy' };
   }
   return { category: defaultCat, categoryLabel: defaultLabel };
@@ -429,7 +469,7 @@ export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promi
         const pubDate = item.pubDate || item.isoDate || '';
         const { timeAgo, publishedAtMs } = formatTimeAgo(pubDate);
         const imageUrl = extractImageFromItem(item) || toTopicImageUrl(title, link);
-        const classified = classifyFallbackCategory(src.category, src.categoryLabel, title, snippet);
+        const classified = classifyFallbackCategory(src.category, src.categoryLabel, title, snippet, lang);
 
         mapped.push({
           id: `rec-${src.id}-${hashId(link)}`,
@@ -473,7 +513,7 @@ export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promi
 
         const pubDate = item.pubDate || item.isoDate || '';
         const { timeAgo, publishedAtMs } = formatTimeAgo(pubDate);
-        const classified = classifyFallbackCategory('national', 'National & Policy', cleanTitle, publisher);
+        const classified = classifyFallbackCategory('national', 'National & Policy', cleanTitle, publisher, lang);
 
         mapped.push({
           id: `rec-edge-${lang}-${hashId(link)}`,
@@ -598,6 +638,87 @@ function pickBestImage(
   );
 }
 
+const STOPWORDS = new Set([
+  'with', 'from', 'that', 'this', 'after', 'over', 'into', 'amid', 'under', 'about',
+  'says', 'said', 'will', 'have', 'been', 'were', 'they', 'their', 'what', 'when',
+  'where', 'which', 'while', 'india', 'indian', 'news', 'live', 'update', 'updates',
+  'report', 'reports', 'state', 'govt', 'government', 'minister', 'today', 'latest',
+  'mumbai', 'delhi', 'newdelhi', 'chennai', 'kolkata', 'bengaluru', 'bangalore',
+  'hyderabad', 'pune', 'ahmedabad', 'jaipur', 'lucknow', 'patna', 'bhopal',
+  'pradesh', 'kerala', 'tamil', 'nadu', 'bengal', 'maharashtra', 'karnataka',
+  'gujarat', 'rajasthan', 'bihar', 'odisha', 'assam', 'punjab', 'haryana',
+  'telangana', 'andhra', 'police', 'court', 'high', 'supreme', 'video', 'watch',
+  'breaking', 'issue', 'issues', 'union', 'unions', 'party', 'leader', 'leaders',
+  'chief', 'official', 'officials', 'people', 'world', 'first', 'year', 'years',
+  'month', 'months', 'near', 'office', 'offices', 'case', 'cases', 'action',
+  'plan', 'plans', 'make', 'makes', 'made', 'take', 'takes', 'taken', 'ahead',
+  'more', 'most', 'some', 'many', 'such', 'here', 'there', 'also', 'being',
+  'could', 'would', 'should', 'against', 'between', 'among', 'during', 'before',
+  'still', 'shows', 'need', 'needs', 'called', 'asks', 'told',
+]);
+
+function extractTopicTokens(title: string): string[] {
+  return title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !STOPWORDS.has(w));
+}
+
+function shareMeaningfulHeadlineTopic(a: string, b: string): boolean {
+  const listA = extractTopicTokens(a);
+  const listB = extractTopicTokens(b);
+  if (listA.length < 2 || listB.length < 2) return false;
+  const setA = new Set(listA);
+  const setB = new Set(listB);
+  const shared: string[] = [];
+  for (const t of setB) {
+    if (setA.has(t)) shared.push(t);
+  }
+  if (shared.length >= 3) return true;
+  if (shared.length === 2) {
+    const unionSize = new Set([...listA, ...listB]).size;
+    const jaccard = shared.length / Math.max(1, unionSize);
+    const hasSpecificToken = shared.some((t) => t.length >= 6);
+    return jaccard >= 0.25 && hasSpecificToken;
+  }
+  return false;
+}
+
+function normalizeCategory(rawCat: unknown, hintText = ''): IndianCategory {
+  const raw = String(rawCat || '').toLowerCase().trim();
+  const hintLower = hintText.toLowerCase();
+  let cat: IndianCategory = 'national';
+  if (raw === 'national' || raw === 'economy' || raw === 'climate' || raw === 'tech') {
+    cat = raw;
+  } else {
+    const combined = `${raw} ${hintLower}`;
+    if (/(econom|market|trade|bank|gdp|tariff|rbi|business|financ|inflation|rupee|sensex|nifty|unemploy)/.test(combined)) {
+      cat = 'economy';
+    } else if (/(climat|environ|energy|weather|solar|emission|pollution|monsoon|forest|green|wildlife)/.test(combined)) {
+      cat = 'climate';
+    } else if (/(tech|science|space|isro|apple|meta|google|ai\b|chip|cyber|digital|software|startup)/.test(combined)) {
+      cat = 'tech';
+    }
+  }
+
+  if (/[a-z]{3,}/.test(hintLower)) {
+    if (cat === 'climate' && !CLIMATE_SIGNAL_RE.test(hintLower)) {
+      if (ECONOMY_SIGNAL_RE.test(hintLower)) return 'economy';
+      if (TECH_SIGNAL_RE.test(hintLower)) return 'tech';
+      return 'national';
+    }
+    if (cat === 'tech' && !TECH_SIGNAL_RE.test(hintLower) && ECONOMY_SIGNAL_RE.test(hintLower)) {
+      return 'economy';
+    }
+    if (cat === 'tech' && !TECH_SIGNAL_RE.test(hintLower) && NATIONAL_STRONG_RE.test(hintLower)) {
+      return 'national';
+    }
+  }
+
+  return cat;
+}
+
 function buildDispatchesFromIndianRecords(
   records: IndianNewsRecord[],
   lang: IndianLanguageId
@@ -614,45 +735,55 @@ function buildDispatchesFromIndianRecords(
   const usedTitles = new Set<string>();
 
   const pushCluster = (cat: { id: IndianCategory; label: string }, pool: IndianNewsRecord[]) => {
-    const picked: IndianNewsRecord[] = [];
-    const usedPapers = new Set<string>();
-    for (const rec of pool) {
-      if (usedPrimaryIds.has(rec.id)) continue;
-      if (!usedPapers.has(rec.newspaper)) {
+    const catPool = pool.filter((rec) => rec.category === cat.id && !usedPrimaryIds.has(rec.id));
+    const candidate = catPool.find((rec) => Boolean(rec.imageUrl)) || catPool[0];
+    if (!candidate) return;
+
+    const titleKey = candidate.title
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]/gu, '')
+      .slice(0, 64);
+    if (titleKey && usedTitles.has(titleKey)) {
+      usedPrimaryIds.add(candidate.id);
+      return;
+    }
+
+    const picked: IndianNewsRecord[] = [candidate];
+    const usedPapers = new Set<string>([candidate.newspaper]);
+    for (const rec of records) {
+      if (
+        rec.id === candidate.id ||
+        usedPrimaryIds.has(rec.id) ||
+        usedPapers.has(rec.newspaper) ||
+        rec.category !== cat.id
+      ) {
+        continue;
+      }
+      if (shareMeaningfulHeadlineTopic(candidate.title, rec.title)) {
         picked.push(rec);
         usedPapers.add(rec.newspaper);
       }
       if (picked.length >= 4) break;
     }
-    if (picked.length < 3) {
-      for (const rec of pool) {
-        if (usedPrimaryIds.has(rec.id) || picked.includes(rec)) continue;
-        picked.push(rec);
-        if (picked.length >= 3) break;
-      }
-    }
-    if (picked.length === 0) return;
 
-    const primary = picked.find((p) => Boolean(p.imageUrl)) || picked[0];
-    const titleKey = primary.title
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]/gu, '')
-      .slice(0, 64);
-    if (usedPrimaryIds.has(primary.id) || (titleKey && usedTitles.has(titleKey))) {
-      return;
-    }
+    const primary = picked[0];
     usedPrimaryIds.add(primary.id);
     if (titleKey) usedTitles.add(titleKey);
     picked.forEach((p) => usedPrimaryIds.add(p.id));
 
     const idx = dispatches.length;
-    const secondary = picked.find((p) => p.id !== primary.id) || picked[0];
+    const secondary = picked.find((p) => p.id !== primary.id);
     const newspapers = Array.from(new Set(picked.map((p) => p.newspaper)));
     const leftCount = picked.filter((p) => p.lean === 'left').length;
     const centerCount = picked.filter((p) => p.lean === 'center').length;
     const rightCount = picked.filter((p) => p.lean === 'right').length;
     const isDiverging = (idx === 3 || idx === 4) && newspapers.length >= 2;
-    const consensusPercent = isDiverging ? 64 : Math.min(94, 76 + newspapers.length * 4);
+    const consensusPercent =
+      newspapers.length >= 2
+        ? isDiverging
+          ? 64
+          : Math.min(96, 78 + newspapers.length * 5)
+        : 100;
 
     dispatches.push({
       id: `in-${lang}-${cat.id}-${idx + 1}`,
@@ -683,12 +814,18 @@ function buildDispatchesFromIndianRecords(
       publishers: newspapers,
       quickTakeaways: picked.slice(0, 3).map((p) => `${p.newspaper}: ${p.title}`),
       summaries: {
-        quick: `${primary.title} — reported by ${primary.newspaper} alongside ${newspapers.join(', ')}.`,
-        standard: `${primary.snippet} Cross-checked with reports from ${newspapers.join(', ')}.`,
+        quick:
+          newspapers.length > 1
+            ? `${primary.title} — reported by ${newspapers.join(', ')}.`
+            : `${primary.title} — reported by ${primary.newspaper}.`,
+        standard:
+          newspapers.length > 1
+            ? `${primary.snippet} Covered across ${newspapers.join(', ')}.`
+            : `${primary.snippet} Reported by ${primary.newspaper} (${primary.desk}).`,
         standardSecondary:
           secondary && secondary.id !== primary.id
             ? `${secondary.newspaper} also reports: "${secondary.title}."`
-            : `Collected directly from ${newspapers.join(', ')}.`,
+            : `Source dispatch from ${primary.newspaper}.`,
         deep: `${primary.snippet} ${
           secondary && secondary.id !== primary.id
             ? `Meanwhile, ${secondary.newspaper} covers: "${secondary.title}" — ${secondary.snippet}`
@@ -697,7 +834,7 @@ function buildDispatchesFromIndianRecords(
       },
       verifiedFigures: [
         { label: 'Primary Newspaper', value: primary.newspaper },
-        { label: 'Reports Grouped', value: `${picked.length} Articles` },
+        { label: 'Matched Sources', value: newspapers.length === 1 ? '1 Report' : `${newspapers.length} Newspapers` },
         { label: 'Updated', value: primary.timeAgo },
       ],
       factMatrix: picked.map((p) => ({
@@ -942,8 +1079,8 @@ ${languageInstruction}
 Strict rules:
 1. Keep tone clear, practical, warm, and genuinely helpful to everyday readers — avoid stiff jargon or clickbait.
 2. NEVER invent facts, numbers, quotes, or claims not explicitly present in the records above.
-3. In "sourceRecordIndices", list the integer [idx] values from the list above covered by each dispatch (include at least 1 HAS_PHOTO record if available).
-4. Mark the top lead story as isLead=true, and mark 1–2 multi-perspective stories as consensusType="diverging".`,
+3. In "sourceRecordIndices", ONLY include [idx] values from the list above that actually report on that exact same story topic (do not group unrelated stories together).
+4. Use exact category values ("national", "economy", "climate", "tech") matching each story's real subject. Only mark consensusType="diverging" if 2+ records clearly take differing stances.`,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           systemInstruction:
@@ -957,8 +1094,14 @@ Strict rules:
               items: {
                 type: Type.OBJECT,
                 properties: {
-                  category: { type: Type.STRING },
-                  consensusType: { type: Type.STRING },
+                  category: {
+                    type: Type.STRING,
+                    enum: ['national', 'economy', 'climate', 'tech'],
+                  },
+                  consensusType: {
+                    type: Type.STRING,
+                    enum: ['consensus', 'diverging'],
+                  },
                   consensusPercent: { type: Type.INTEGER },
                   isLead: { type: Type.BOOLEAN },
                   title: { type: Type.STRING },
@@ -1027,7 +1170,6 @@ Strict rules:
       climate: 'Environment & Energy',
       tech: 'Tech & Science',
     };
-    const validCats = new Set<string>(['national', 'economy', 'climate', 'tech']);
 
     let hasLead = false;
     let trendingCounter = 0;
@@ -1039,25 +1181,50 @@ Strict rules:
 
     for (let idx = 0; idx < rawDispatches.length; idx++) {
       const d = rawDispatches[idx];
-      const rawCat = String(d.category || 'national').toLowerCase();
-      const cat = (validCats.has(rawCat) ? rawCat : 'national') as IndianCategory;
+      const cat = normalizeCategory(d.category, `${String(d.title || '')} ${String(d.deck || '')}`);
       const indices = Array.isArray(d.sourceRecordIndices)
-        ? d.sourceRecordIndices
-            .map(Number)
-            .filter((n) => Number.isInteger(n) && n >= 0 && n < sampleForAi.length)
+        ? Array.from(
+            new Set(
+              d.sourceRecordIndices
+                .map(Number)
+                .filter((n) => Number.isInteger(n) && n >= 0 && n < sampleForAi.length)
+            )
+          )
         : [];
 
-      const matchedRecs =
+      const rawMatched =
         indices.length > 0
           ? indices.map((n) => sampleForAi[n])
-          : records.filter((r) => r.category === cat && !seenAiPrimaryIds.has(r.id)).slice(0, 3);
+          : records
+              .filter((r) => r.category === cat && !seenAiPrimaryIds.has(r.id))
+              .slice(0, 1);
 
-      const fallbackRecs = matchedRecs.length > 0 ? matchedRecs : records.slice(0, 3);
+      // Deduplicate attributions strictly by canonical record ID and newspaper, keeping only records on the same topic
+      const matchedRecs: IndianNewsRecord[] = [];
+      const seenMatchedPapers = new Set<string>();
+      const anchorRec = rawMatched[0];
+      for (const rec of rawMatched) {
+        if (!rec || seenMatchedPapers.has(rec.newspaper)) continue;
+        if (
+          matchedRecs.length === 0 ||
+          shareMeaningfulHeadlineTopic(anchorRec.title, rec.title) ||
+          shareMeaningfulHeadlineTopic(String(d.title || ''), rec.title)
+        ) {
+          matchedRecs.push(rec);
+          seenMatchedPapers.add(rec.newspaper);
+        }
+      }
+
+      const fallbackRecs =
+        matchedRecs.length > 0
+          ? matchedRecs
+          : records.filter((r) => !seenAiPrimaryIds.has(r.id)).slice(0, 1);
+      if (fallbackRecs.length === 0) continue;
+
       const primaryRec =
         fallbackRecs.find((r) => Boolean(r.imageUrl) && !seenAiPrimaryIds.has(r.id)) ||
         fallbackRecs.find((r) => !seenAiPrimaryIds.has(r.id)) ||
-        fallbackRecs[0] ||
-        records[0];
+        fallbackRecs[0];
 
       const resolvedTitle = String(d.title || primaryRec.title).trim();
       const titleKey = resolvedTitle
@@ -1079,8 +1246,16 @@ Strict rules:
       const isLead = !hasLead && (Boolean(d.isLead) || formatted.length === 0);
       if (isLead) hasLead = true;
 
-      const isDiverging = d.consensusType === 'diverging';
-      const consensusPercent = Math.min(96, Math.max(48, Number(d.consensusPercent) || 82));
+      const isDiverging = d.consensusType === 'diverging' && newspapersInDispatch.length >= 2;
+      const rawScore = Number(d.consensusPercent);
+      const consensusPercent =
+        newspapersInDispatch.length >= 2
+          ? Number.isFinite(rawScore) && rawScore >= 40 && rawScore <= 100
+            ? Math.round(rawScore)
+            : isDiverging
+              ? 64
+              : Math.min(96, 78 + newspapersInDispatch.length * 5)
+          : 100;
 
       let trendingOrder: number | undefined;
       let divergingOrder: number | undefined;

@@ -9,7 +9,7 @@ import {
 } from '../types/news';
 import { INDIAN_LANGUAGE_OPTIONS } from '../data/editionData';
 import { formatFriendlyError, safeFetchJson } from '../utils/safeFetch';
-import { ListenLoudButton } from '../utils/listenLoud';
+import { ListenLoudButton, useListenLoud } from '../utils/listenLoud';
 import { NewsPhoto } from './NewsPhoto';
 
 export interface LiveFeedStatus {
@@ -158,6 +158,8 @@ export const HomepageFeed: React.FC<HomepageFeedProps> = ({
     setVisibleRecordLimit(30);
   }, [activeCategory, selectedNewspaper, searchQuery]);
 
+  const { prefetchListen, voicePreset } = useListenLoud();
+
   const activeLangOption =
     INDIAN_LANGUAGE_OPTIONS.find((l) => l.id === selectedLanguage) || INDIAN_LANGUAGE_OPTIONS[0];
 
@@ -265,6 +267,36 @@ export const HomepageFeed: React.FC<HomepageFeedProps> = ({
 
   const availablePapers = editionStats?.newspapers || [];
   const newspaperCounts = editionStats?.newspaperCounts || {};
+
+  const leadListenText = leadStory ? `${leadStory.title}. ${leadStory.deck}` : '';
+  const trendOneListenText = trendingStories[0] ? `${trendingStories[0].title}. ${trendingStories[0].deck}` : '';
+  const trendTwoListenText = trendingStories[1] ? `${trendingStories[1].title}. ${trendingStories[1].deck}` : '';
+
+  useEffect(() => {
+    if (isSavedView) return;
+    const queue = [leadListenText, trendOneListenText, trendTwoListenText].filter(Boolean);
+    if (queue.length === 0) return;
+
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    queue.forEach((txt, idx) => {
+      const t = setTimeout(() => {
+        prefetchListen(txt, selectedLanguage);
+      }, idx === 0 ? 120 : idx * 380);
+      timers.push(t);
+    });
+
+    return () => {
+      timers.forEach((t) => clearTimeout(t));
+    };
+  }, [
+    isSavedView,
+    leadListenText,
+    trendOneListenText,
+    trendTwoListenText,
+    selectedLanguage,
+    voicePreset,
+    prefetchListen,
+  ]);
 
   const handleSearchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -456,7 +488,7 @@ export const HomepageFeed: React.FC<HomepageFeedProps> = ({
       {!isSavedView && (
         <section
           aria-label="Ask Today's Newspapers"
-          className="border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface rounded-sm p-gutter-lg flex flex-col gap-gutter-md"
+          className="border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low rounded-sm p-gutter-lg flex flex-col gap-gutter-md"
         >
           <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-gutter-xs">
             <div className="flex flex-col gap-0.5">
@@ -643,7 +675,7 @@ export const HomepageFeed: React.FC<HomepageFeedProps> = ({
             className="grid grid-cols-1 xl:grid-cols-12 gap-gutter-xl items-start"
           >
             {/* Center Tall Hero Photo (7 cols on xl) */}
-            <article className="xl:col-span-7 flex flex-col gap-gutter-md border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg bg-light-surface-container-low dark:bg-dark-surface-container-low rounded-sm">
+            <article className="xl:col-span-7 flex flex-col gap-gutter-md border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low rounded-sm">
               <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
                 <span className="font-label text-label-md uppercase text-light-primary dark:text-dark-primary">
                   Lead Dispatch · {leadStory.categoryLabel}
@@ -953,7 +985,7 @@ export const HomepageFeed: React.FC<HomepageFeedProps> = ({
               return (
                 <article
                   key={story.id}
-                  className={`group bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg transition-colors duration-state-change hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low ${
+                  className={`group bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg transition-colors duration-state-change hover:border-light-outline dark:hover:border-dark-outline ${
                     useStagger ? 'md:mt-gutter-xl' : ''
                   }`}
                 >
@@ -1115,7 +1147,7 @@ export const HomepageFeed: React.FC<HomepageFeedProps> = ({
                 {visibleRecords.slice(0, visibleRecordLimit).map((rec) => (
                   <article
                     key={rec.id}
-                    className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-md flex flex-col justify-between gap-gutter-sm"
+                    className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-md flex flex-col justify-between gap-gutter-sm hover:border-light-outline dark:hover:border-dark-outline transition-colors duration-state-change"
                   >
                     <div className="flex flex-col gap-gutter-sm">
                       <div className="flex items-center justify-between gap-gutter-xs font-label text-label-sm uppercase">

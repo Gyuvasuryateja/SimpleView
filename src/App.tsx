@@ -376,7 +376,15 @@ export default function App() {
           if (cloudSaved.length > 0) {
             setDispatches((prev) => {
               const existingIds = new Set(prev.map((p) => p.id));
-              const missing = cloudSaved.filter((s) => !existingIds.has(s.id));
+              const existingTitles = new Set(
+                prev.map((p) =>
+                  p.title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '').slice(0, 64)
+                )
+              );
+              const missing = cloudSaved.filter((s) => {
+                const tKey = s.title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '').slice(0, 64);
+                return !existingIds.has(s.id) && (!tKey || !existingTitles.has(tKey));
+              });
               return missing.length > 0 ? [...prev, ...missing] : prev;
             });
           }
@@ -648,6 +656,7 @@ export default function App() {
         {currentView === 'briefing' && (
           <BriefingDashboard
             dispatches={dispatches}
+            records={records}
             editionStats={editionStats}
             selectedLanguage={selectedLanguage}
             savedCount={realSavedCount}
@@ -661,6 +670,7 @@ export default function App() {
             onToggleTopic={handleToggleTopic}
             onSelectDeliveryWindow={handleSelectDeliveryWindow}
             onOpenArticle={handleOpenArticle}
+            onOpenRecord={handleOpenRecord}
             onOpenFullEdition={() => {
               setCurrentView('feed');
               window.scrollTo({ top: 0, behavior: 'smooth' });

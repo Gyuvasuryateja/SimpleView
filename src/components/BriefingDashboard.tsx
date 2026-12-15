@@ -1,15 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
-import { ArticleDispatch, CategoryId, EditionStats } from '../types/news';
+import { ArticleDispatch, CategoryId, EditionStats, IndianNewsRecord } from '../types/news';
 import { INDIAN_WATCHLIST_TOPICS } from '../data/editionData';
 import { formatFriendlyError, safeFetchJson } from '../utils/safeFetch';
-import { ListenLoudButton } from '../utils/listenLoud';
+import { ListenLoudButton, useListenLoud } from '../utils/listenLoud';
 
 type WatchlistTopic = Exclude<CategoryId, 'all'>;
 type DeliveryWindow = '07:00 Morning Brief' | '18:00 Evening Wrap';
 
 interface BriefingDashboardProps {
   dispatches: ArticleDispatch[];
+  records: IndianNewsRecord[];
   editionStats: EditionStats | null;
   selectedLanguage: string;
   savedCount: number;
@@ -23,8 +24,38 @@ interface BriefingDashboardProps {
   onToggleTopic: (topic: WatchlistTopic) => void;
   onSelectDeliveryWindow: (window: DeliveryWindow) => void;
   onOpenArticle: (id: string) => void;
+  onOpenRecord: (record: IndianNewsRecord) => void;
   onOpenFullEdition: () => void;
   onOpenSaved: () => void;
+}
+
+interface BriefingRowItem {
+  key: string;
+  title: string;
+  deck: string;
+  category: WatchlistTopic;
+  categoryLabel: string;
+  sourceLabel: string;
+  timeLabel: string;
+  isDiverging: boolean;
+  open: () => void;
+}
+
+function normalizeTitleKey(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '')
+    .slice(0, 64);
+}
+
+function normalizeUrlKey(rawUrl: string | undefined): string {
+  if (!rawUrl) return '';
+  try {
+    const u = new URL(rawUrl);
+    return `${u.origin}${u.pathname.replace(/\/+$/, '')}`.toLowerCase();
+  } catch {
+    return rawUrl.trim().toLowerCase();
+  }
 }
 
 function formatIstShort(iso: string | undefined): string {
@@ -43,6 +74,7 @@ function formatIstShort(iso: string | undefined): string {
 
 export const BriefingDashboard: React.FC<BriefingDashboardProps> = ({
   dispatches,
+  records,
   editionStats,
   selectedLanguage,
   savedCount,
@@ -56,6 +88,7 @@ export const BriefingDashboard: React.FC<BriefingDashboardProps> = ({
   onToggleTopic,
   onSelectDeliveryWindow,
   onOpenArticle,
+  onOpenRecord,
   onOpenFullEdition,
   onOpenSaved,
 }) => {
@@ -63,21 +96,108 @@ export const BriefingDashboard: React.FC<BriefingDashboardProps> = ({
   const [digestLoading, setDigestLoading] = useState(false);
   const [digestError, setDigestError] = useState<string | null>(null);
 
-  const matchedDispatches = dispatches.filter((d) => activeTopics.includes(d.category));
+  const matchedBriefingItems = useMemo<BriefingRowItem[]>(() => {
+    const activeSet = new Set<WatchlistTopic>(activeTopics);
+    if (activeSet.size === 0) return [];
 
-  const avgConsensus =
-    matchedDispatches.length > 0
-      ? Math.round(
-          matchedDispatches.reduce((sum, d) => sum + d.consensusPercent, 0) /
-            matchedDispatches.length
+    const seenTitles = new Set<string>();
+    const seenUrls = new Set<string>();
+    const seenIds = new Set<string>();
+    const items: BriefingRowItem[] = [];
+
+    const tryAdd = (
+      id: string,
+      title: string,
+      url: string | undefined,
+      row: Omit<BriefingRowItem, 'key'>
+    ) => {
+      const cleanTitle = title.trim();
+      if (!cleanTitle || seenIds.has(id)) return;
+      const tKey = normalizeTitleKey(cleanTitle);
+      const uKey = normalizeUrlKey(url);
+      if ((tKey && seenTitles.has(tKey)) || (uKey && seenUrls.has(uKey))) return;
+
+      seenIds.add(id);
+      if (tKey) seenTitles.add(tKey);
+      if (uKey) seenUrls.add(uKey);
+      items.push({ key: id, ...row });
+    };
+
+    for (const d of dispatches) {
+      if (!activeSet.has(d.category)) continue;
+      if (d.id.startsWith('rec-')) continue;
+      const uniquePapers = Array.from(
+        new Set(
+          [
+            ...(d.publishers || []),
+            ...((d.attributions || []).map((a) => a.publisher).filter(Boolean)),
+          ].filter(Boolean)
         )
-      : 0;
+      );
+      const sourceLabel =
+        uniquePapers.length >= 2
+          ? `${uniquePapers.length} Newspapers`
+          : uniquePapers[0] || 'Indian Press';
+      tryAdd(d.id, d.title, d.attributions?.[0]?.url, {
+        title: d.title,
+        deck: d.deck,
+        category: d.category,
+        categoryLabel: d.categoryLabel,
+        sourceLabel,
+        timeLabel: d.updatedAgo || 'Live',
+        isDiverging: d.consensusType === 'diverging' && uniquePapers.length >= 2,
+        open: () => onOpenArticle(d.id),
+      });
+    }
+
+    for (const rec of records) {
+      if (items.length >= 24) break;
+      if (!activeSet.has(rec.category)) continue;
+      tryAdd(rec.id, rec.title, rec.link, {
+        title: rec.title,
+        deck: rec.snippet,
+        category: rec.category,
+        categoryLabel: rec.categoryLabel,
+        sourceLabel: rec.newspaper,
+        timeLabel: rec.timeAgo || 'Live',
+        isDiverging: false,
+        open: () => onOpenRecord(rec),
+      });
+    }
+
+    return items;
+  }, [dispatches, records, activeTopics, onOpenArticle, onOpenRecord]);
+
+  const matchedNewspapersCount = useMemo(
+    () => new Set(matchedBriefingItems.map((item) => item.sourceLabel)).size,
+    [matchedBriefingItems]
+  );
 
   const totalIndianRecords = editionStats?.totalRecords ?? 0;
   const activeNewspapersCount = editionStats?.newspapers.length ?? 0;
 
+  const { prefetchListen, voicePreset } = useListenLoud();
+  const topBriefTexts = useMemo(
+    () => matchedBriefingItems.slice(0, 3).map((item) => `${item.title}. ${item.deck}`),
+    [matchedBriefingItems]
+  );
+
+  useEffect(() => {
+    if (topBriefTexts.length === 0) return;
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    topBriefTexts.forEach((txt, idx) => {
+      const t = setTimeout(() => {
+        prefetchListen(txt, selectedLanguage);
+      }, idx === 0 ? 120 : idx * 350);
+      timers.push(t);
+    });
+    return () => {
+      timers.forEach((t) => clearTimeout(t));
+    };
+  }, [topBriefTexts, selectedLanguage, voicePreset, prefetchListen]);
+
   const handleGenerateBriefing = async () => {
-    if (matchedDispatches.length === 0 || digestLoading) return;
+    if (matchedBriefingItems.length === 0 || digestLoading) return;
     setDigestLoading(true);
     setDigestError(null);
     try {
@@ -90,11 +210,11 @@ export const BriefingDashboard: React.FC<BriefingDashboardProps> = ({
             (t) => INDIAN_WATCHLIST_TOPICS.find((opt) => opt.id === t)?.label || t
           ),
           windowLabel: deliveryWindow,
-          dispatches: matchedDispatches.slice(0, 6).map((d) => ({
-            categoryLabel: d.categoryLabel,
-            title: d.title,
-            deck: d.deck,
-            consensusPercent: d.consensusPercent,
+          dispatches: matchedBriefingItems.slice(0, 8).map((item) => ({
+            categoryLabel: item.categoryLabel,
+            publisher: item.sourceLabel,
+            title: item.title,
+            deck: item.deck,
           })),
         }),
       });
@@ -134,20 +254,21 @@ export const BriefingDashboard: React.FC<BriefingDashboardProps> = ({
         aria-label="Live Indian Edition Metrics"
         className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-gutter-md items-stretch"
       >
-        <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-sm h-full">
+        <article className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-sm h-full">
           <span className="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            Avg. Consensus Score
+            Matched Live Stories
           </span>
           <p className="font-headline text-headline-lg text-light-primary dark:text-dark-primary tabular-nums">
-            {matchedDispatches.length > 0 ? `${avgConsensus}%` : '—'}
+            {matchedBriefingItems.length}
           </p>
           <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            Across {activeTopics.length} followed{' '}
-            {activeTopics.length === 1 ? 'section' : 'sections'}
+            {activeTopics.length > 0
+              ? `Across ${activeTopics.length} ${activeTopics.length === 1 ? 'topic' : 'topics'} · ${matchedNewspapersCount} sources`
+              : 'Select watchlist topics below'}
           </span>
         </article>
 
-        <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-sm h-full">
+        <article className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-sm h-full">
           <span className="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
             Indian Records Indexed
           </span>
@@ -164,7 +285,7 @@ export const BriefingDashboard: React.FC<BriefingDashboardProps> = ({
         <button
           type="button"
           onClick={onOpenSaved}
-          className="text-left bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-sm h-full hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-state-change cursor-pointer"
+          className="text-left bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-sm h-full hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-state-change cursor-pointer"
         >
           <span className="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
             Saved Dispatches
@@ -177,7 +298,7 @@ export const BriefingDashboard: React.FC<BriefingDashboardProps> = ({
           </span>
         </button>
 
-        <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-sm h-full">
+        <article className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-sm h-full">
           <span className="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
             Live Auto-Update (IST)
           </span>
@@ -253,7 +374,7 @@ export const BriefingDashboard: React.FC<BriefingDashboardProps> = ({
             </p>
             <button
               type="button"
-              disabled={digestLoading || matchedDispatches.length === 0}
+              disabled={digestLoading || matchedBriefingItems.length === 0}
               onClick={handleGenerateBriefing}
               className="self-start px-gutter-md py-gutter-xs bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary rounded-sm font-label text-label-md uppercase tracking-wider disabled:opacity-50 hover:bg-light-primary-container dark:hover:bg-dark-primary-container transition-colors duration-state-change cursor-pointer whitespace-nowrap"
             >
@@ -365,12 +486,12 @@ export const BriefingDashboard: React.FC<BriefingDashboardProps> = ({
             Your Personalized Briefing
           </h2>
           <span className="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-            {matchedDispatches.length}{' '}
-            {matchedDispatches.length === 1 ? 'dispatch' : 'dispatches'} matched
+            {matchedBriefingItems.length}{' '}
+            {matchedBriefingItems.length === 1 ? 'unique story' : 'unique stories'} matched
           </span>
         </div>
 
-        {matchedDispatches.length === 0 ? (
+        {matchedBriefingItems.length === 0 ? (
           <div className="border-t border-b border-light-outline-variant dark:border-dark-outline-variant py-gutter-lg">
             <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
               Select at least one topic in your watchlist above to populate your personalized briefing.
@@ -378,53 +499,46 @@ export const BriefingDashboard: React.FC<BriefingDashboardProps> = ({
           </div>
         ) : (
           <div className="divide-y divide-light-outline-variant dark:divide-dark-outline-variant border-t border-b border-light-outline-variant dark:border-dark-outline-variant">
-            {matchedDispatches.map((dispatch) => {
-              const isDiverging = dispatch.consensusType === 'diverging';
-              return (
-                <div
-                  key={dispatch.id}
-                  className="py-gutter-md flex flex-col md:flex-row md:items-center justify-between gap-gutter-sm hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low px-gutter-sm transition-colors duration-state-change"
+            {matchedBriefingItems.map((item) => (
+              <div
+                key={item.key}
+                className="py-gutter-md flex flex-col md:flex-row md:items-center justify-between gap-gutter-sm hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low px-gutter-sm transition-colors duration-state-change"
+              >
+                <button
+                  type="button"
+                  onClick={item.open}
+                  className="flex-1 text-left flex flex-col gap-gutter-xs cursor-pointer"
                 >
+                  <span
+                    className={`font-label text-label-md uppercase tabular-nums ${
+                      item.isDiverging
+                        ? 'text-light-secondary dark:text-dark-secondary'
+                        : 'text-light-primary dark:text-dark-primary'
+                    }`}
+                  >
+                    {item.categoryLabel} · {item.sourceLabel} · {item.timeLabel}
+                  </span>
+                  <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface hover:underline">
+                    {item.title}
+                  </h3>
+                </button>
+                <div className="flex items-center gap-gutter-sm shrink-0">
+                  <ListenLoudButton
+                    postId={`brief-${item.key}`}
+                    text={`${item.title}. ${item.deck}`}
+                    lang={selectedLanguage}
+                    compact
+                  />
                   <button
                     type="button"
-                    onClick={() => onOpenArticle(dispatch.id)}
-                    className="flex-1 text-left flex flex-col gap-gutter-xs cursor-pointer"
+                    onClick={item.open}
+                    className="font-label text-label-md uppercase text-light-primary dark:text-dark-primary hover:underline cursor-pointer whitespace-nowrap"
                   >
-                    <span
-                      className={`font-label text-label-md uppercase tabular-nums ${
-                        isDiverging
-                          ? 'text-light-secondary dark:text-dark-secondary'
-                          : 'text-light-primary dark:text-dark-primary'
-                      }`}
-                    >
-                      {dispatch.categoryLabel} · {dispatch.sourceCount}{' '}
-                      {dispatch.sourceCount === 1 ? 'Report' : 'Reports'} ·{' '}
-                      {isDiverging
-                        ? `${dispatch.divergencePercent ?? 100 - dispatch.consensusPercent}% Divergence`
-                        : `${dispatch.consensusPercent}% Consensus`}
-                    </span>
-                    <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface hover:underline">
-                      {dispatch.title}
-                    </h3>
+                    {item.isDiverging ? 'Compare Claims →' : 'Read Story →'}
                   </button>
-                  <div className="flex items-center gap-gutter-sm shrink-0">
-                    <ListenLoudButton
-                      postId={`brief-${dispatch.id}`}
-                      text={`${dispatch.title}. ${dispatch.deck}`}
-                      lang={selectedLanguage}
-                      compact
-                    />
-                    <button
-                      type="button"
-                      onClick={() => onOpenArticle(dispatch.id)}
-                      className="font-label text-label-md uppercase text-light-primary dark:text-dark-primary hover:underline cursor-pointer whitespace-nowrap"
-                    >
-                      {isDiverging ? 'Compare Claims →' : 'Read Synthesis →'}
-                    </button>
-                  </div>
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         )}
       </section>

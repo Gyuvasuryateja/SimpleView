@@ -7,6 +7,23 @@ import {
   VerificationFilter,
 } from '../types/news';
 import { INDIAN_CATEGORIES, INDIAN_LANGUAGE_OPTIONS } from '../data/editionData';
+import {
+  useListenLoud,
+  VOICE_PRESET_OPTIONS,
+  VoicePresetId,
+} from '../utils/listenLoud';
+
+const VOICE_TEST_SAMPLES: Record<IndianLanguageId, string> = {
+  en: 'SimpleView India News Desk. Clear verified headlines ready to read aloud.',
+  hi: 'सिंपलव्यू इंडिया समाचार डेस्क। मुख्य खबरें सुनने के लिए तैयार हैं।',
+  te: 'సింపుల్‌వ్యూ ఇండియా వార్తలు. ప్రధాన వార్తలు వినడానికి సిద్ధంగా ఉన్నాయి.',
+  ta: 'சிம்பிள்வியூ இந்தியா செய்திகள். முக்கிய செய்திகள் கேட்கத் தயாராக உள்ளன.',
+  kn: 'ಸಿಂಪಲ್‌ವ್ಯೂ ಇಂಡಿಯಾ ಸುದ್ದಿ. ಪ್ರಮುಖ ಸುದ್ದಿಗಳು ಕೇಳಲು ಸಿದ್ಧವಾಗಿವೆ.',
+  ml: 'സിംപിൾവ്യൂ ഇന്ത്യ വാർത്തകൾ. പ്രധാന വാർത്തകൾ കേൾക്കാൻ തയ്യാറാണ്.',
+  mr: 'सिम्पलव्ह्यू इंडिया बातम्या. मुख्य बातम्या ऐकण्यासाठी तयार आहेत.',
+  bn: 'সিম্পলভিউ ইন্ডিয়া সংবাদ। প্রধান খবরগুলো শোনার জন্য প্রস্তুত।',
+  gu: 'સિમ્પલવ્યૂ ઇન્ડિયા સમાચાર. મુખ્ય સમાચાર સાંભળવા માટે તૈયાર છે.',
+};
 
 interface EditorialRailProps {
   currentView: AppView;
@@ -54,6 +71,16 @@ export const EditorialRail: React.FC<EditorialRailProps> = ({
   articleSourceCount = 0,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const {
+    activeId,
+    status,
+    voicePreset,
+    setVoicePreset,
+    toggleListen,
+  } = useListenLoud();
+  const isTestingVoice = activeId === 'rail-voice-preview';
+  const isTestingLoading = isTestingVoice && status === 'loading';
+  const isTestingPlaying = isTestingVoice && status === 'playing';
 
   const handleCategoryClick = (cat: CategoryId) => {
     onSelectCategory(cat);
@@ -112,11 +139,55 @@ export const EditorialRail: React.FC<EditorialRailProps> = ({
               onSelectLanguage(e.target.value as IndianLanguageId);
               setMobileMenuOpen(false);
             }}
-            className="w-full border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface rounded-sm px-gutter-sm py-gutter-xs font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:outline-none cursor-pointer"
+            className="w-full border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface rounded-sm px-gutter-sm py-gutter-xs font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:outline-none cursor-pointer"
           >
             {INDIAN_LANGUAGE_OPTIONS.map((lang) => (
               <option key={lang.id} value={lang.id}>
                 {lang.nativeName} ({lang.name})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Audio Voice Picker */}
+        <div className="flex flex-col gap-gutter-xs border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-md">
+          <div className="flex items-center justify-between gap-gutter-xs">
+            <label
+              htmlFor="rail-voice-preset"
+              className="font-label text-label-md uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant"
+            >
+              Audio Voice
+            </label>
+            <button
+              type="button"
+              onClick={() =>
+                toggleListen(
+                  'rail-voice-preview',
+                  VOICE_TEST_SAMPLES[selectedLanguage] || VOICE_TEST_SAMPLES.en,
+                  selectedLanguage
+                )
+              }
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border font-label text-label-sm uppercase transition-colors duration-state-change cursor-pointer ${
+                isTestingVoice
+                  ? 'border-light-primary dark:border-dark-primary bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                  : 'border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary hover:border-light-primary dark:hover:border-dark-primary'
+              }`}
+            >
+              <span className="material-symbols-outlined text-body-sm" aria-hidden="true">
+                {isTestingLoading ? 'hourglass_top' : isTestingPlaying ? 'stop_circle' : 'volume_up'}
+              </span>
+              <span>{isTestingLoading ? 'Wait...' : isTestingPlaying ? 'Stop' : 'Test'}</span>
+            </button>
+          </div>
+          <select
+            id="rail-voice-preset"
+            value={voicePreset}
+            onChange={(e) => setVoicePreset(e.target.value as VoicePresetId)}
+            className="w-full border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface rounded-sm px-gutter-sm py-gutter-xs font-body text-body-sm focus:border-light-primary dark:focus:border-dark-primary focus:outline-none cursor-pointer"
+          >
+            {VOICE_PRESET_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
               </option>
             ))}
           </select>
@@ -378,12 +449,12 @@ export const EditorialRail: React.FC<EditorialRailProps> = ({
       </header>
 
       {mobileMenuOpen && (
-        <div className="lg:hidden border-b border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg bg-light-surface dark:bg-dark-surface flex flex-col justify-between">
+        <div className="lg:hidden border-b border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg bg-light-surface-container-low dark:bg-dark-surface-container-low flex flex-col justify-between">
           {railContent}
         </div>
       )}
 
-      <aside className="hidden lg:flex lg:w-64 lg:shrink-0 flex-col justify-between border-r border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg bg-light-surface dark:bg-dark-surface min-h-screen">
+      <aside className="hidden lg:flex lg:w-64 lg:shrink-0 flex-col justify-between border-r border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg bg-light-surface-container-low dark:bg-dark-surface-container-low min-h-screen">
         {railContent}
       </aside>
     </>
