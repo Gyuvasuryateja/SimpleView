@@ -152,7 +152,7 @@ export async function generateWithModelFallback(
   throw new AiQuotaUnavailableError();
 }
 
-const TTS_MODEL_CANDIDATES = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const;
+const TTS_MODEL_CANDIDATES = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'] as const;
 
 let cachedTtsClient: GoogleGenAI | null = null;
 let cachedTtsApiKey = '';
@@ -203,7 +203,7 @@ export async function generateTtsWithFallback(
                 {
                   text: spokenText,
                   speechMetadata: {
-                    style: `Clear, calm, natural ${langName} news broadcaster reading today's news aloud in ${langName}`,
+                    style: `Warm, articulate, poised ${langName} broadcast news anchor reading with natural Indian intonation, clear pauses, and steady studio pacing`,
                   },
                 },
               ],
@@ -213,7 +213,7 @@ export async function generateTtsWithFallback(
             responseModalities: ['AUDIO'],
             speechConfig: {
               voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: 'Kore' },
+                prebuiltVoiceConfig: { voiceName: 'Zephyr' },
               },
             },
           },

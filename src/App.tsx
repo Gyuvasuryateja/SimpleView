@@ -467,10 +467,16 @@ export default function App() {
     }
 
     if (authReady && user && user.emailVerified) {
-      if (currentlySaved) {
-        await removeSavedDispatchFromCloud(user.uid, id);
-      } else if (target) {
-        await saveDispatchToCloud(user.uid, target);
+      try {
+        if (currentlySaved) {
+          await removeSavedDispatchFromCloud(user.uid, id);
+        } else if (target) {
+          await saveDispatchToCloud(user.uid, target);
+        }
+      } catch (err) {
+        setAuthError(
+          formatFriendlyError(err, 'Cloud sync is temporarily unavailable. Saved locally in this browser.')
+        );
       }
     }
   };
@@ -480,12 +486,18 @@ export default function App() {
     nextWindow: DeliveryWindow
   ) => {
     if (authReady && user && user.emailVerified) {
-      await updateUserPreferences(user.uid, {
-        watchlistTopics: nextTopics,
-        deliveryWindow: nextWindow,
-        digestEmail: user.email || '',
-        digestEmailVerified: Boolean(user.emailVerified),
-      });
+      try {
+        await updateUserPreferences(user.uid, {
+          watchlistTopics: nextTopics,
+          deliveryWindow: nextWindow,
+          digestEmail: user.email || '',
+          digestEmailVerified: Boolean(user.emailVerified),
+        });
+      } catch (err) {
+        setAuthError(
+          formatFriendlyError(err, 'Unable to save cloud preferences right now. Saved locally.')
+        );
+      }
     }
   };
 

@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { ThinkingLevel, Type } from '@google/genai';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import {
   generateTtsWithFallback,
   generateWithModelFallback,
@@ -161,6 +162,86 @@ function splitSpeechChunks(text: string, maxChunkChars = 185, maxChunks = 4): st
   }
 
   return chunks;
+}
+
+const INDIAN_NEURAL_VOICES: Record<IndianLanguageId, string> = {
+  en: 'en-US-AvaMultilingualNeural',
+  hi: 'hi-IN-SwaraNeural',
+  te: 'te-IN-ShrutiNeural',
+  ta: 'ta-IN-PallaviNeural',
+  kn: 'kn-IN-SapnaNeural',
+  ml: 'ml-IN-SobhanaNeural',
+  mr: 'mr-IN-AarohiNeural',
+  bn: 'bn-IN-TanishaaNeural',
+  gu: 'gu-IN-DhwaniNeural',
+};
+
+function formatBroadcastSpeechText(raw: string): string {
+  return raw
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/[<>{}[\]|~`^*_]/g, ' ')
+    .replace(/\.{2,}/g, '. ')
+    .replace(/।{2,}/g, '। ')
+    .replace(/\s+([,.;:?!।])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 900);
+}
+
+function escapeSsmlText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+async function synthesizeIndianNeuralVoiceMp3(
+  text: string,
+  lang: IndianLanguageId,
+  timeoutMs = 8500
+): Promise<{ audioBase64: string; mimeType: string }> {
+  const voiceName = INDIAN_NEURAL_VOICES[lang] || INDIAN_NEURAL_VOICES.en;
+  const ssmlSafeText = escapeSsmlText(text);
+  const tts = new MsEdgeTTS({
+    connectionTimeoutMs: Math.min(timeoutMs, 6500),
+    synthesisTimeoutMs: timeoutMs,
+  });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const synthesisPromise = (async () => {
+      await tts.setMetadata(voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+      const { audioStream } = tts.toStream(ssmlSafeText, { rate: '+14%' });
+      const chunks: Buffer[] = [];
+      for await (const chunk of audioStream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      const audioBuffer = Buffer.concat(chunks);
+      if (audioBuffer.byteLength < 200) {
+        throw new Error('Neural voice service returned empty audio.');
+      }
+      return {
+        audioBase64: audioBuffer.toString('base64'),
+        mimeType: 'audio/mpeg',
+      };
+    })();
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        try {
+          tts.close();
+        } catch {}
+        reject(new Error('Indian neural voice synthesis timed out.'));
+      }, timeoutMs);
+    });
+
+    return await Promise.race([synthesisPromise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    try {
+      tts.close();
+    } catch {}
+  }
 }
 
 async function synthesizeRegionalVoiceMp3(
@@ -883,8 +964,13 @@ Provide a genuine, clear, everyday 2–4 sentence answer strictly grounded in th
         return;
       }
 
-      const spokenText = rawText.replace(/\s+/g, ' ').slice(0, 900);
-      const cacheKey = `${lang}:${spokenText}`;
+      const spokenText = formatBroadcastSpeechText(rawText);
+      if (!spokenText || spokenText.length < 2) {
+        res.status(400).json({ error: 'No news text provided to read aloud.' });
+        return;
+      }
+
+      const cacheKey = `v2-14:${lang}:${spokenText}`;
       const cached = ttsAudioCache.get(cacheKey);
       if (cached) {
         res.json(cached);
@@ -893,7 +979,13 @@ Provide a genuine, clear, everyday 2–4 sentence answer strictly grounded in th
 
       let payload: { audioBase64: string; mimeType: string } | null = null;
 
-      if (getResolvedGeminiKey()) {
+      try {
+        payload = await synthesizeIndianNeuralVoiceMp3(spokenText, lang, 8500);
+      } catch {
+        payload = null;
+      }
+
+      if (!payload && getResolvedGeminiKey()) {
         try {
           payload = await generateTtsWithFallback(spokenText, langMeta.name, 9000);
         } catch {

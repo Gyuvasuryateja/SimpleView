@@ -98,7 +98,7 @@ export const ListenLoudProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (matchingVoice) {
         utter.voice = matchingVoice;
       }
-      utter.rate = 0.98;
+      utter.rate = 1.14;
       utter.onend = () => {
         if (requestSeqRef.current === seq) {
           setActiveId(null);
