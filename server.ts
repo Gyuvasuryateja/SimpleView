@@ -28,13 +28,70 @@ const PORT = Number(process.env.PORT) || 3000;
 const ttsAudioCache = new Map<string, { buffer: Buffer; mimeType: string }>();
 const ttsInFlight = new Map<string, Promise<{ buffer: Buffer; mimeType: string }>>();
 const newsImageCache = new Map<string, { buffer: Buffer; mimeType: string; expiresAt: number }>();
+const newsImageInFlight = new Map<string, Promise<{ buffer: Buffer; mimeType: string } | null>>();
 const topicImageCache = new Map<string, { buffer: Buffer; mimeType: string; expiresAt: number }>();
+const topicImageInFlight = new Map<string, Promise<{ buffer: Buffer; mimeType: string; ephemeral?: boolean }>>();
 
 const IMAGE_FETCH_HEADERS = {
   'User-Agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
   Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+  'Accept-Language': 'en-IN,en;q=0.9',
 };
+
+function getRefererForImageHost(hostname: string): string | undefined {
+  const h = hostname.toLowerCase();
+  if (h.endsWith('ndtvimg.com') || h.endsWith('ndtv.com') || h.endsWith('gadgets360cdn.com')) {
+    return 'https://www.ndtv.com/';
+  }
+  if (h.endsWith('bhaskarassets.com')) return 'https://www.bhaskar.com/';
+  if (h.endsWith('etimg.com')) return 'https://economictimes.indiatimes.com/';
+  if (h.endsWith('toiimg.com') || h.endsWith('indiatimes.com')) return 'https://timesofindia.indiatimes.com/';
+  if (h.endsWith('livemint.com')) return 'https://www.livemint.com/';
+  if (h.endsWith('hindustantimes.com')) return 'https://www.hindustantimes.com/';
+  if (h.endsWith('thgim.com') || h.endsWith('thehindu.com')) return 'https://www.thehindu.com/';
+  if (h.endsWith('tosshub.com')) return 'https://www.indiatoday.in/';
+  if (h.endsWith('oneindia.com')) return 'https://www.oneindia.com/';
+  if (h.endsWith('abplive.com')) return 'https://www.abplive.com/';
+  if (h.endsWith('asianetnews.com')) return 'https://www.asianetnews.com/';
+  if (h.endsWith('tv9telugu.com')) return 'https://tv9telugu.com/';
+  if (h.endsWith('tv9kannada.com')) return 'https://tv9kannada.com/';
+  if (h.endsWith('tv9bangla.com')) return 'https://www.tv9bangla.com/';
+  if (h.endsWith('bbci.co.uk')) return 'https://www.bbc.com/';
+  if (h.endsWith('iamgujarat.com')) return 'https://www.iamgujarat.com/';
+  if (h.endsWith('assettype.com')) return 'https://www.amarujala.com/';
+  if (h.includes('tarunbharat')) return 'https://www.tarunbharat.com/';
+  if (h.endsWith('digitaloceanspaces.com')) return 'https://scroll.in/';
+  return undefined;
+}
+
+function escapeXmlText(input: string): string {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildBroadsheetFallbackSvg(headline: string, newspaper: string): Buffer {
+  const safePaper = escapeXmlText((newspaper || 'INDIAN PRESS').toUpperCase().slice(0, 34));
+  const cleanLine = headline.replace(/\s+/g, ' ').trim();
+  const line1 = escapeXmlText(cleanLine.slice(0, 46));
+  const line2 = escapeXmlText(cleanLine.slice(46, 92) + (cleanLine.length > 92 ? '…' : ''));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450" viewBox="0 0 800 450" role="img" aria-label="${safePaper}">
+  <rect width="800" height="450" fill="#F3EFE7"/>
+  <rect x="24" y="24" width="752" height="402" fill="#FAF8F4" stroke="#D5CEC2" stroke-width="2"/>
+  <line x1="48" y1="86" x2="752" y2="86" stroke="#16427C" stroke-width="2"/>
+  <text x="48" y="68" font-family="Georgia, serif" font-size="18" font-weight="700" letter-spacing="2.4" fill="#16427C">${safePaper}</text>
+  <text x="752" y="68" text-anchor="end" font-family="monospace" font-size="13" letter-spacing="1.5" fill="#5D5953">LIVE DISPATCH</text>
+  <text x="48" y="195" font-family="Georgia, serif" font-size="28" font-weight="700" fill="#141413">${line1}</text>
+  ${line2 ? `<text x="48" y="238" font-family="Georgia, serif" font-size="28" font-weight="700" fill="#141413">${line2}</text>` : ''}
+  <line x1="48" y1="362" x2="752" y2="362" stroke="#D5CEC2" stroke-width="1"/>
+  <text x="48" y="394" font-family="sans-serif" font-size="14" letter-spacing="1.8" fill="#5D5953">VERIFIED INDIAN PRESS EDITION</text>
+</svg>`;
+  return Buffer.from(svg, 'utf8');
+}
 
 function detectSafeImageMime(buf: Buffer, headerType: string): string | null {
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
@@ -545,79 +602,88 @@ async function startServer() {
       return;
     }
 
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
-      const upstream = await fetch(target.toString(), {
-        signal: controller.signal,
-        redirect: 'manual',
-        headers: IMAGE_FETCH_HEADERS,
-      });
-      clearTimeout(timer);
+    const fetchWithAllowlist = async (
+      startUrl: URL,
+      useReferer: boolean
+    ): Promise<Response | null> => {
+      let currentUrl = startUrl;
+      for (let hop = 0; hop < 3; hop++) {
+        const referer = useReferer ? getRefererForImageHost(currentUrl.hostname) : undefined;
+        const headers: Record<string, string> = { ...IMAGE_FETCH_HEADERS };
+        if (referer) headers.Referer = referer;
 
-      let finalResponse = upstream;
-      if (upstream.status >= 300 && upstream.status < 400) {
-        const loc = upstream.headers.get('location');
-        if (!loc) {
-          res.status(502).send('Empty image redirect.');
-          return;
-        }
-        const redirectUrl = new URL(loc, target);
-        if (
-          redirectUrl.protocol !== 'https:' ||
-          !ALLOWED_IMAGE_HOSTS.has(redirectUrl.hostname.toLowerCase())
-        ) {
-          res.status(403).send('Blocked redirect outside Indian press allowlist.');
-          return;
-        }
-        const controller2 = new AbortController();
-        const timer2 = setTimeout(() => controller2.abort(), 4500);
-        finalResponse = await fetch(redirectUrl.toString(), {
-          signal: controller2.signal,
-          redirect: 'error',
-          headers: IMAGE_FETCH_HEADERS,
+        const resp = await fetch(currentUrl.toString(), {
+          signal: AbortSignal.timeout(5200),
+          redirect: 'manual',
+          headers,
         });
-        clearTimeout(timer2);
+
+        if (resp.status >= 300 && resp.status < 400) {
+          const loc = resp.headers.get('location');
+          if (!loc) return null;
+          const nextUrl = new URL(loc, currentUrl);
+          if (
+            nextUrl.protocol !== 'https:' ||
+            !ALLOWED_IMAGE_HOSTS.has(nextUrl.hostname.toLowerCase())
+          ) {
+            return null;
+          }
+          currentUrl = nextUrl;
+          continue;
+        }
+        return resp;
+      }
+      return null;
+    };
+
+    try {
+      let job = newsImageInFlight.get(rawUrl);
+      if (!job) {
+        job = (async () => {
+          let finalResponse = await fetchWithAllowlist(target, true);
+          if (!finalResponse || !finalResponse.ok) {
+            // Some CDNs block non-empty Referer from proxy servers; retry once without Referer
+            finalResponse = await fetchWithAllowlist(target, false);
+          }
+          if (!finalResponse || !finalResponse.ok) return null;
+
+          const contentLen = Number(finalResponse.headers.get('content-length') || '0');
+          if (contentLen > 8 * 1024 * 1024) return null;
+
+          const buffer = Buffer.from(await finalResponse.arrayBuffer());
+          if (buffer.byteLength === 0 || buffer.byteLength > 8 * 1024 * 1024) return null;
+
+          const contentType = finalResponse.headers.get('content-type') || '';
+          const resolvedMime = detectSafeImageMime(buffer, contentType);
+          if (!resolvedMime) return null;
+
+          return { buffer, mimeType: resolvedMime };
+        })().finally(() => {
+          newsImageInFlight.delete(rawUrl);
+        });
+        newsImageInFlight.set(rawUrl, job);
       }
 
-      if (!finalResponse.ok) {
+      const resolved = await job;
+      if (!resolved) {
         res.status(502).send('Upstream image unavailable.');
         return;
       }
 
-      const contentLen = Number(finalResponse.headers.get('content-length') || '0');
-      if (contentLen > 8 * 1024 * 1024) {
-        res.status(413).send('Image too large.');
-        return;
-      }
-
-      const buffer = Buffer.from(await finalResponse.arrayBuffer());
-      if (buffer.byteLength === 0 || buffer.byteLength > 8 * 1024 * 1024) {
-        res.status(413).send('Invalid image payload.');
-        return;
-      }
-
-      const contentType = finalResponse.headers.get('content-type') || '';
-      const resolvedMime = detectSafeImageMime(buffer, contentType);
-      if (!resolvedMime) {
-        res.status(415).send('Upstream resource is not a supported image.');
-        return;
-      }
-
-      if (newsImageCache.size >= 120) {
+      if (newsImageCache.size >= 160) {
         const oldest = newsImageCache.keys().next().value;
         if (oldest) newsImageCache.delete(oldest);
       }
       newsImageCache.set(rawUrl, {
-        buffer,
-        mimeType: resolvedMime,
+        buffer: resolved.buffer,
+        mimeType: resolved.mimeType,
         expiresAt: Date.now() + 30 * 60 * 1000,
       });
 
-      res.setHeader('Content-Type', resolvedMime);
+      res.setHeader('Content-Type', resolved.mimeType);
       res.setHeader('Cache-Control', 'public, max-age=3600');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.send(buffer);
+      res.send(resolved.buffer);
     } catch {
       res.status(502).send('Failed to retrieve news photograph.');
     }
@@ -626,8 +692,9 @@ async function startServer() {
   app.get('/api/topic-image', async (req, res) => {
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 180) : '';
     const rawLink = typeof req.query.link === 'string' ? req.query.link.trim() : '';
+    const rawPaper = typeof req.query.paper === 'string' ? req.query.paper.trim().slice(0, 60) : '';
     const q = rawQ || 'India news headline';
-    const cacheKey = `${rawLink}|${q}`;
+    const cacheKey = `${rawLink}|${rawPaper}|${q}`;
 
     const cached = topicImageCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
@@ -638,15 +705,21 @@ async function startServer() {
       return;
     }
 
-    const fetchVerifiedImage = async (imgUrl: string, timeoutMs = 4200): Promise<{ buffer: Buffer; mimeType: string } | null> => {
+    const fetchVerifiedImage = async (
+      imgUrl: string,
+      timeoutMs = 4500,
+      referer?: string
+    ): Promise<{ buffer: Buffer; mimeType: string } | null> => {
       try {
+        const headers: Record<string, string> = { ...IMAGE_FETCH_HEADERS };
+        if (referer) headers.Referer = referer;
         const resp = await fetch(imgUrl, {
           signal: AbortSignal.timeout(timeoutMs),
-          headers: IMAGE_FETCH_HEADERS,
+          headers,
         });
         if (!resp.ok) return null;
         const buf = Buffer.from(await resp.arrayBuffer());
-        if (buf.byteLength < 1200 || buf.byteLength > 8 * 1024 * 1024) return null;
+        if (buf.byteLength < 800 || buf.byteLength > 8 * 1024 * 1024) return null;
         const mimeType = detectSafeImageMime(buf, resp.headers.get('content-type') || '');
         if (!mimeType) return null;
         return { buffer: buf, mimeType };
@@ -655,75 +728,221 @@ async function startServer() {
       }
     };
 
-    let result: { buffer: Buffer; mimeType: string } | null = null;
+    const resolveTopicImage = async (): Promise<{
+      buffer: Buffer;
+      mimeType: string;
+      ephemeral?: boolean;
+    }> => {
+      let result: { buffer: Buffer; mimeType: string } | null = null;
 
-    // 1. If an allowlisted direct Indian publisher article URL is provided, try resolving its real og:image
-    if (rawLink) {
-      try {
-        const pageUrl = new URL(rawLink);
-        if (
-          (pageUrl.protocol === 'https:' || pageUrl.protocol === 'http:') &&
-          ALLOWED_ARTICLE_HOSTS.has(pageUrl.hostname.toLowerCase())
-        ) {
-          const pageResp = await fetch(pageUrl.toString(), {
-            signal: AbortSignal.timeout(2800),
-            headers: {
-              'User-Agent': IMAGE_FETCH_HEADERS['User-Agent'],
-              Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-            },
-          });
-          if (pageResp.ok) {
-            const html = (await pageResp.text()).slice(0, 260000);
-            const ogMatch =
-              html.match(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
-              html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']/i)?.[1];
-            if (ogMatch) {
-              const resolvedOg = new URL(ogMatch.replace(/&amp;/g, '&'), pageUrl);
-              if (resolvedOg.protocol === 'http:') resolvedOg.protocol = 'https:';
-              if (resolvedOg.protocol === 'https:') {
-                result = await fetchVerifiedImage(resolvedOg.toString(), 3200);
+      // 1. If an allowlisted direct Indian publisher article URL is provided, try resolving its real og:image
+      if (rawLink) {
+        try {
+          const pageUrl = new URL(rawLink);
+          if (
+            (pageUrl.protocol === 'https:' || pageUrl.protocol === 'http:') &&
+            ALLOWED_ARTICLE_HOSTS.has(pageUrl.hostname.toLowerCase())
+          ) {
+            const pageResp = await fetch(pageUrl.toString(), {
+              signal: AbortSignal.timeout(3000),
+              headers: {
+                'User-Agent': IMAGE_FETCH_HEADERS['User-Agent'],
+                Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+                'Accept-Language': 'en-IN,en;q=0.9',
+              },
+            });
+            if (pageResp.ok) {
+              const html = (await pageResp.text()).slice(0, 260000);
+              const ogMatch =
+                html.match(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+                html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']/i)?.[1];
+              if (ogMatch) {
+                const resolvedOg = new URL(ogMatch.replace(/&amp;/g, '&'), pageUrl);
+                if (resolvedOg.protocol === 'http:') resolvedOg.protocol = 'https:';
+                if (resolvedOg.protocol === 'https:') {
+                  result = await fetchVerifiedImage(
+                    resolvedOg.toString(),
+                    3400,
+                    getRefererForImageHost(resolvedOg.hostname) || pageUrl.origin + '/'
+                  );
+                }
               }
             }
           }
+        } catch {
+          // Fall through to search lookup
         }
-      } catch {
-        // Fall through to headline image lookup
       }
-    }
 
-    // 2. Fetch relevant real news thumbnail matched strictly to the headline
-    if (!result) {
-      const cleanHeadline = q.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
-      const shortQuery = cleanHeadline.split(' ').slice(0, 8).join(' ') || q;
-      const thumbCandidates = [
-        `https://tse2.mm.bing.net/th?q=${encodeURIComponent(shortQuery)}&w=800&h=450&c=7&rs=1&p=0`,
-        `https://tse1.mm.bing.net/th?q=${encodeURIComponent(`${cleanHeadline.split(' ').slice(0, 4).join(' ')} news`)}&w=800&h=450&c=7&rs=1&p=0`,
-      ];
-      for (const candidateUrl of thumbCandidates) {
-        result = await fetchVerifiedImage(candidateUrl, 4200);
-        if (result) break;
+      // Preserve combining marks (\p{M}) so Telugu/Hindi/Tamil/Kannada/Malayalam/Bengali/Gujarati vowel signs stay intact
+      const cleanHeadline = q
+        .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const words = cleanHeadline.split(' ').filter(Boolean);
+      const shortQuery = words.slice(0, 7).join(' ') || q;
+      const shorterQuery = words.slice(0, 4).join(' ') || shortQuery;
+      const latinTokens = cleanHeadline.match(/[a-zA-Z]{3,}/g)?.slice(0, 5).join(' ') || '';
+
+      // 2. Fetch relevant news thumbnail from Bing thumbnail endpoints
+      if (!result) {
+        const thumbCandidates = [
+          `https://tse2.mm.bing.net/th?q=${encodeURIComponent(shortQuery)}&w=800&h=450&c=7&rs=1&p=0`,
+          `https://tse1.mm.bing.net/th?q=${encodeURIComponent(`${shorterQuery} news`)}&w=800&h=450&c=7&rs=1&p=0`,
+          ...(latinTokens || rawPaper
+            ? [
+                `https://tse3.mm.bing.net/th?q=${encodeURIComponent(
+                  `${latinTokens || shorterQuery} ${rawPaper || 'India'} news`.trim()
+                )}&w=800&h=450&c=7&rs=1&p=0`,
+              ]
+            : []),
+        ];
+        for (const candidateUrl of thumbCandidates) {
+          result = await fetchVerifiedImage(candidateUrl, 4500);
+          if (result) break;
+        }
       }
-    }
 
-    if (!result) {
-      res.status(502).send('Relevant article image temporarily unavailable.');
-      return;
-    }
+      // 3. Cloud-resilient fallback A: parse real image URLs from Bing Images HTML search
+      if (!result) {
+        try {
+          const searchResp = await fetch(
+            `https://www.bing.com/images/search?q=${encodeURIComponent(shortQuery)}&first=1&FORM=HDRSC2`,
+            {
+              signal: AbortSignal.timeout(4000),
+              headers: {
+                'User-Agent': IMAGE_FETCH_HEADERS['User-Agent'],
+                Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+                'Accept-Language': 'en-IN,en;q=0.9',
+              },
+            }
+          );
+          if (searchResp.ok) {
+            const html = (await searchResp.text()).slice(0, 350000);
+            const murlMatches = Array.from(
+              html.matchAll(/"murl"\s*:\s*"(https:\/\/[^"]+)"/g),
+              (m) => m[1]
+            ).slice(0, 4);
+            for (const murl of murlMatches) {
+              const cleanUrl = murl.replace(/\\u002f/gi, '/').replace(/&amp;/g, '&');
+              result = await fetchVerifiedImage(cleanUrl, 3500);
+              if (result) break;
+            }
+          }
+        } catch {
+          // Fall through to Wikimedia Commons lookup
+        }
+      }
 
-    if (topicImageCache.size >= 240) {
-      const oldest = topicImageCache.keys().next().value;
-      if (oldest) topicImageCache.delete(oldest);
-    }
-    topicImageCache.set(cacheKey, {
-      buffer: result.buffer,
-      mimeType: result.mimeType,
-      expiresAt: Date.now() + 60 * 60 * 1000,
-    });
+      // 4. Cloud-resilient fallback B: Wikimedia Commons image search (never datacenter-blocked)
+      if (!result) {
+        const wikiQueries = [
+          latinTokens || shortQuery,
+          rawPaper ? `${rawPaper} India` : '',
+          'New Delhi Parliament India newspaper',
+        ].filter(Boolean);
 
-    res.setHeader('Content-Type', result.mimeType);
-    res.setHeader('Cache-Control', 'public, max-age=3600');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.send(result.buffer);
+        for (const wq of wikiQueries) {
+          try {
+            const wikiResp = await fetch(
+              `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(wq)}&gsrlimit=4&prop=imageinfo&iiprop=url|mime&iiurlwidth=800&format=json`,
+              {
+                signal: AbortSignal.timeout(3500),
+                headers: {
+                  'User-Agent': 'SimpleViewNews/1.0 (https://simpleview.news)',
+                  Accept: 'application/json',
+                },
+              }
+            );
+            if (!wikiResp.ok) continue;
+            const wikiData = (await wikiResp.json()) as {
+              query?: {
+                pages?: Record<
+                  string,
+                  { imageinfo?: Array<{ thumburl?: string; url?: string; mime?: string }> }
+                >;
+              };
+            };
+            const pages = Object.values(wikiData.query?.pages || {});
+            for (const page of pages) {
+              const info = page.imageinfo?.[0];
+              const mime = (info?.mime || '').toLowerCase();
+              if (mime && !mime.startsWith('image/jpeg') && !mime.startsWith('image/png') && !mime.startsWith('image/webp')) {
+                continue;
+              }
+              const candUrl = info?.thumburl || info?.url;
+              if (candUrl && candUrl.startsWith('https://')) {
+                result = await fetchVerifiedImage(candUrl, 3800);
+                if (result) break;
+              }
+            }
+            if (result) break;
+          } catch {
+            // Try next Wikimedia query
+          }
+        }
+      }
+
+      // 5. Fallback C: broad real India press photograph before editorial SVG
+      if (!result) {
+        const cleanPaper = rawPaper.replace(/\.[a-z]{2,}$/i, '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim();
+        const fallbackThumbs = [
+          cleanPaper ? `https://tse4.mm.bing.net/th?q=${encodeURIComponent(`${cleanPaper} India news`)}&w=800&h=450&c=7&rs=1&p=0` : '',
+          `https://tse4.mm.bing.net/th?q=${encodeURIComponent('India newspaper press briefing news')}&w=800&h=450&c=7&rs=1&p=0`,
+        ].filter(Boolean);
+        for (const candidateUrl of fallbackThumbs) {
+          result = await fetchVerifiedImage(candidateUrl, 3800);
+          if (result) break;
+        }
+      }
+
+      // 6. Last-resort editorial broadsheet SVG so the browser never suffers a 502 image error
+      if (!result) {
+        return {
+          buffer: buildBroadsheetFallbackSvg(q, rawPaper || 'Indian Press Wire'),
+          mimeType: 'image/svg+xml; charset=utf-8',
+          ephemeral: true,
+        };
+      }
+
+      return result;
+    };
+
+    try {
+      let job = topicImageInFlight.get(cacheKey);
+      if (!job) {
+        job = resolveTopicImage().finally(() => {
+          topicImageInFlight.delete(cacheKey);
+        });
+        topicImageInFlight.set(cacheKey, job);
+      }
+      const result = await job;
+
+      if (!result.ephemeral) {
+        if (topicImageCache.size >= 280) {
+          const oldest = topicImageCache.keys().next().value;
+          if (oldest) topicImageCache.delete(oldest);
+        }
+        topicImageCache.set(cacheKey, {
+          buffer: result.buffer,
+          mimeType: result.mimeType,
+          expiresAt: Date.now() + 60 * 60 * 1000,
+        });
+      }
+
+      res.setHeader('Content-Type', result.mimeType);
+      res.setHeader(
+        'Cache-Control',
+        result.ephemeral ? 'no-store' : 'public, max-age=3600'
+      );
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(result.buffer);
+    } catch {
+      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(buildBroadsheetFallbackSvg(q, rawPaper || 'Indian Press Wire'));
+    }
   });
 
   app.post('/api/synthesize', async (req, res) => {

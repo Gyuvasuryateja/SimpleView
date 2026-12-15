@@ -30,6 +30,11 @@ export const NewsPhoto: React.FC<NewsPhotoProps> = ({
 }) => {
   const candidates = useMemo(() => {
     const list: string[] = [];
+    const paperParam =
+      sourceName && sourceName !== 'Indian Press Wire'
+        ? `&paper=${encodeURIComponent(sourceName.slice(0, 60))}`
+        : '';
+
     if (src) {
       list.push(src);
       const direct = extractDirectNewsImageUrl(src);
@@ -37,17 +42,24 @@ export const NewsPhoto: React.FC<NewsPhotoProps> = ({
         list.push(direct);
       }
     }
+
+    const q = (fallbackQuery || alt || sourceName || 'India news')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+
     if (!src || !src.startsWith('/api/topic-image')) {
-      const q = (fallbackQuery || alt || sourceName || 'India news')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 140);
       if (q) {
         const linkParam =
           fallbackLink && !fallbackLink.includes('news.google.com')
             ? `&link=${encodeURIComponent(fallbackLink)}`
             : '';
-        list.push(`/api/topic-image?q=${encodeURIComponent(q)}${linkParam}`);
+        list.push(`/api/topic-image?q=${encodeURIComponent(q)}${paperParam}${linkParam}`);
+      }
+    } else if (q) {
+      const retryUrl = `/api/topic-image?q=${encodeURIComponent(q)}${paperParam}&retry=1`;
+      if (retryUrl !== src) {
+        list.push(retryUrl);
       }
     }
     return list;
@@ -84,6 +96,7 @@ export const NewsPhoto: React.FC<NewsPhotoProps> = ({
           src={activeSrc}
           alt={alt}
           loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setStageIdx((prev) => prev + 1)}
           className={`w-full ${heightClass} object-cover`}

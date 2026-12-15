@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Back folded newsprint sheet -->
+  <rect x="14" y="10" width="44" height="46" rx="4" fill="#E4DDD0" stroke="#141413" stroke-width="3" />
+  <!-- Front broadsheet page -->
+  <rect x="6" y="8" width="44" height="48" rx="4" fill="#FAF8F4" stroke="#141413" stroke-width="3" />
+  <!-- Royal Press Blue newspaper masthead -->
+  <rect x="12" y="14" width="32" height="7" rx="1.5" fill="#16427C" />
+  <!-- Crimson editorial divider rule -->
+  <rect x="12" y="24" width="32" height="2.5" rx="1" fill="#A92B2B" />
+  <!-- Lead story photo block -->
+  <rect x="12" y="30" width="14" height="14" rx="1.5" fill="#16427C" fill-opacity="0.18" stroke="#16427C" stroke-width="2" />
+  <!-- Right column headline & copy bars -->
+  <rect x="30" y="30" width="14" height="3.5" rx="1" fill="#141413" />
+  <rect x="30" y="36" width="14" height="3" rx="1" fill="#5D5953" />
+  <rect x="30" y="41.5" width="11" height="3" rx="1" fill="#5D5953" />
+  <!-- Bottom full-width broadsheet lines -->
+  <rect x="12" y="48" width="32" height="3" rx="1" fill="#141413" />
+</svg>

@@ -102,6 +102,10 @@ interface CustomRssItem {
   enclosure?: { url?: string; type?: string };
   mediaContent?: Array<{ $?: { url?: string; medium?: string } }>;
   mediaThumbnail?: { $?: { url?: string } } | Array<{ $?: { url?: string } }>;
+  mediaGroup?: {
+    'media:content'?: Array<{ $?: { url?: string } }>;
+    'media:thumbnail'?: Array<{ $?: { url?: string } }>;
+  };
 }
 
 const RSS_FETCH_HEADERS = {
@@ -116,6 +120,7 @@ const parser = new Parser<Record<string, unknown>, CustomRssItem>({
     item: [
       ['media:content', 'mediaContent', { keepArray: true }],
       ['media:thumbnail', 'mediaThumbnail'],
+      ['media:group', 'mediaGroup'],
       ['enclosure', 'enclosure'],
       ['content:encoded', 'contentEncoded'],
       ['source', 'source'],
@@ -230,7 +235,11 @@ export function toProxiedImageUrl(rawImageUrl: string | undefined): string | und
   return `/api/news-image?url=${encodeURIComponent(safe)}`;
 }
 
-export function toTopicImageUrl(title: string, link?: string): string {
+export function toTopicImageUrl(
+  title: string,
+  link?: string,
+  newspaper?: string
+): string {
   const cleanQ = title.replace(/\s+/g, ' ').trim().slice(0, 140) || 'India news';
   let linkParam = '';
   if (link) {
@@ -244,7 +253,11 @@ export function toTopicImageUrl(title: string, link?: string): string {
       }
     } catch {}
   }
-  return `/api/topic-image?q=${encodeURIComponent(cleanQ)}${linkParam}`;
+  const paperParam =
+    newspaper && newspaper !== 'Indian Press Wire'
+      ? `&paper=${encodeURIComponent(newspaper.slice(0, 60))}`
+      : '';
+  return `/api/topic-image?q=${encodeURIComponent(cleanQ)}${paperParam}${linkParam}`;
 }
 
 function extractImageFromItem(item: CustomRssItem): string | undefined {
@@ -265,11 +278,19 @@ function extractImageFromItem(item: CustomRssItem): string | undefined {
   } else if (item.mediaThumbnail?.$?.url) {
     candidates.push(item.mediaThumbnail.$.url);
   }
+  if (item.mediaGroup) {
+    for (const mc of item.mediaGroup['media:content'] || []) {
+      if (mc?.$?.url) candidates.push(mc.$.url);
+    }
+    for (const mt of item.mediaGroup['media:thumbnail'] || []) {
+      if (mt?.$?.url) candidates.push(mt.$.url);
+    }
+  }
 
   const htmlBlobs = [item.contentEncoded, item.content, item.description, item.summary];
   for (const blob of htmlBlobs) {
     if (typeof blob === 'string' && blob.includes('<img')) {
-      const matches = blob.matchAll(/<img[^>]+src=["']([^"']+)["']/gi);
+      const matches = blob.matchAll(/<img[^>]+(?:src|data-src|data-lazy-src)=["']([^"']+)["']/gi);
       for (const m of matches) {
         if (m[1]) candidates.push(m[1]);
       }
@@ -468,7 +489,7 @@ export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promi
         ).slice(0, 340);
         const pubDate = item.pubDate || item.isoDate || '';
         const { timeAgo, publishedAtMs } = formatTimeAgo(pubDate);
-        const imageUrl = extractImageFromItem(item) || toTopicImageUrl(title, link);
+        const imageUrl = extractImageFromItem(item) || toTopicImageUrl(title, link, src.newspaper);
         const classified = classifyFallbackCategory(src.category, src.categoryLabel, title, snippet, lang);
 
         mapped.push({
@@ -526,7 +547,7 @@ export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promi
           title: cleanTitle,
           snippet: `${cleanTitle} — reported by ${publisher}.`,
           link,
-          imageUrl: toTopicImageUrl(cleanTitle),
+          imageUrl: toTopicImageUrl(cleanTitle, undefined, publisher),
           pubDate,
           publishedAtMs,
           timeAgo,
@@ -544,13 +565,13 @@ export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promi
   const allDirectDone = Promise.allSettled(directTasks);
   const allTasksDone = Promise.allSettled([...directTasks, edgeTask]);
 
-  // Fast path (up to 2.3s): return quickly once direct feeds finish or the 2.3s budget elapses with records
+  // Allow up to 3.6s for direct Indian newspaper feeds (with real RSS photos) before falling back to Edge RSS
   await Promise.race([
     allDirectDone,
-    new Promise<void>((resolve) => setTimeout(resolve, 2300)),
+    new Promise<void>((resolve) => setTimeout(resolve, 3600)),
   ]);
 
-  // Cold-host rescue path: if overseas latency delayed all feeds beyond 2.3s, wait up to 5.8s for first live batch
+  // Cold-host rescue path: if overseas latency delayed all feeds beyond 3.6s, wait up to 5.8s for first live batch
   if (directBatches.length === 0 && edgeBatches.length === 0) {
     await Promise.race([
       allTasksDone,
@@ -595,7 +616,7 @@ export async function fetchIndianNewspaperRecords(lang: IndianLanguageId): Promi
         const canonicalLink = normalizeCanonicalLink(rec.link);
         const titleKey = rec.title
           .toLowerCase()
-          .replace(/[^\p{L}\p{N}]/gu, '')
+          .replace(/[^\p{L}\p{M}\p{N}]/gu, '')
           .slice(0, 64);
         if (seenLinks.has(canonicalLink) || (titleKey && seenTitles.has(titleKey))) continue;
         seenLinks.add(canonicalLink);
@@ -660,7 +681,7 @@ const STOPWORDS = new Set([
 function extractTopicTokens(title: string): string[] {
   return title
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 4 && !STOPWORDS.has(w));
 }
@@ -741,7 +762,7 @@ function buildDispatchesFromIndianRecords(
 
     const titleKey = candidate.title
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}]/gu, '')
+      .replace(/[^\p{L}\p{M}\p{N}]/gu, '')
       .slice(0, 64);
     if (titleKey && usedTitles.has(titleKey)) {
       usedPrimaryIds.add(candidate.id);
@@ -1229,7 +1250,7 @@ Strict rules:
       const resolvedTitle = String(d.title || primaryRec.title).trim();
       const titleKey = resolvedTitle
         .toLowerCase()
-        .replace(/[^\p{L}\p{N}]/gu, '')
+        .replace(/[^\p{L}\p{M}\p{N}]/gu, '')
         .slice(0, 64);
 
       if ((titleKey && seenAiTitles.has(titleKey)) || seenAiPrimaryIds.has(primaryRec.id)) {
